@@ -62,8 +62,8 @@ def market_health(connection, as_of: str, *, min_symbols: int = 1, min_history: 
     if missing_delivery:
         issue("DELIVERY_MISSING", "WARN", "Some current bars have no delivery data", rows=missing_delivery)
     for table, code, message in (
-        ("restrictions", "RESTRICTIONS_UNVERIFIED", "No surveillance/restriction records supplied"),
-        ("corporate_actions", "ACTIONS_UNVERIFIED", "No explicit corporate-action records supplied"),
+        ("restrictions", "RESTRICTIONS_UNVERIFIED", "No surveillance/restriction records available at the cutoff"),
+        ("corporate_actions", "ACTIONS_UNVERIFIED", "No explicit corporate-action records available at the cutoff"),
     ):
         if connection.execute(
             f"SELECT COUNT(*) FROM {table} WHERE available_at <= ?", (cutoff(as_of, known_at),)

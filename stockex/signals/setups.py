@@ -17,6 +17,8 @@ class SetupContext:
     fo: dict | None = None
     deals: list = field(default_factory=list)
     events: dict = field(default_factory=dict)
+    # Imported announcement catalysts by effective session, with their own source and verified flag.
+    catalysts: dict = field(default_factory=dict)
     regime: str = "UNKNOWN"
     params: dict = field(default_factory=dict)
 
@@ -197,12 +199,19 @@ def earnings_gap_drift(f, i, ctx, p):
     gap_floor = s.close[g - 1]
     if s.low[i] <= gap_floor or s.close[i] < s.open[g]:
         return None
-    event = ctx.events.get(s.dates[g]) or ctx.events.get(s.dates[g - 1])
-    catalyst = (
-        {"type": event, "date": s.dates[g], "source": "event calendar", "verified": True}
-        if event else
-        {"type": "UNEXPLAINED_GAP", "date": s.dates[g], "source": None, "verified": False}
-    )
+    catalyst = None
+    for day in (s.dates[g], s.dates[g - 1]):
+        if ctx.events.get(day):  # user-supplied events win
+            catalyst = {"type": ctx.events[day], "date": s.dates[g], "source": "event calendar", "verified": True}
+        elif ctx.catalysts.get(day):
+            found = ctx.catalysts[day]
+            catalyst = {"type": found["type"], "date": s.dates[g], "source": found["source"],
+                        "verified": bool(found["verified"])}
+        if catalyst:
+            break
+    event = catalyst is not None
+    if catalyst is None:
+        catalyst = {"type": "UNEXPLAINED_GAP", "date": s.dates[g], "source": None, "verified": False}
     strength = 0.4 * _clip(gap / 0.1) + 0.3 * _clip(vol_ratio / 5) + 0.3 * (1.0 if event else 0.3)
     return Signal("EARNINGS_GAP_DRIFT", 1, strength, _trigger(max(s.high[g], s.high[i])),
                   min(s.low[g], s.low[i]), p["time_stop"]["EARNINGS_GAP_DRIFT"], {

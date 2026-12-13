@@ -27,7 +27,7 @@ relevant extract of each filing. Only sources in the cutoff packet are sent to
 Jev. Excerpts for other sources are listed under `ignored_excerpts` and never
 leave the machine. Keep excerpts to text that was available by the cutoff.
 
-## Question bank (version 1)
+## Question bank (version 2)
 
 Each packet source is asked:
 

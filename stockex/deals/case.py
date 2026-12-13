@@ -75,6 +75,7 @@ class Tranche:
     amortization: tuple       # scheduled repayment per year, share of the original principal
     sweep: bool               # receives excess cash after the revolver
     subject_to_interest_cap: bool
+    deductible_from_year: int = 1   # first projection year (1-based) whose interest is tax-deductible
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,8 @@ def load_case(source) -> DealCase:
                    for line in HISTORICAL_LINES}
     if historicals["revenue"][-1] <= 0:
         _fail("$.historicals.revenue", "latest revenue must be positive")
+    if historicals["revenue"][-1] - historicals["cogs"][-1] - historicals["opex"][-1] <= 0:
+        _fail("$.historicals", "LTM EBITDA must be positive: debt is sized as a multiple of it", "LTM_EBITDA_NOT_POSITIVE")
 
     bs = _object(raw.get("balance_sheet"), "$.balance_sheet")
     balance_sheet = {key: _number(bs.get(key), f"$.balance_sheet.{key}", low=None if key == "equity" else 0)
@@ -234,13 +237,18 @@ def load_case(source) -> DealCase:
         for flag in ("sweep", "subject_to_interest_cap"):
             if not isinstance(item.get(flag, False), bool):
                 _fail(f"{path}.{flag}", "must be true or false")
+        deductible_from = _number(item.get("deductible_from_year", 1), f"{path}.deductible_from_year", low=1,
+                                  high=n + 1)
+        if deductible_from != int(deductible_from):
+            _fail(f"{path}.deductible_from_year", "must be a whole year number")
         tranches.append(Tranche(
             name=_text(item.get("name"), f"{path}.name"), kind=kind,
             ebitda_multiple=_number(item.get("ebitda_multiple"), f"{path}.ebitda_multiple", low=0, high=10),
             cash_rate=_number(item.get("cash_rate"), f"{path}.cash_rate", low=0, high=0.5),
             pik_rate=_number(item.get("pik_rate", 0.0), f"{path}.pik_rate", low=0, high=0.5),
             amortization=tuple(amortization), sweep=item.get("sweep", False),
-            subject_to_interest_cap=item.get("subject_to_interest_cap", False)))
+            subject_to_interest_cap=item.get("subject_to_interest_cap", False),
+            deductible_from_year=int(deductible_from)))
 
     rv = _object(raw.get("revolver"), "$.revolver")
     revolver = {"commitment": _number(rv.get("commitment"), "$.revolver.commitment", low=0),
@@ -292,16 +300,17 @@ def load_case(source) -> DealCase:
     comps = []
     for i, c in enumerate(comps_raw):
         c = _object(c, f"$.comps[{i}]")
+        revenue = _number(c.get("revenue"), f"$.comps[{i}].revenue", positive=True)
+        ebitda = _number(c.get("ebitda"), f"$.comps[{i}].ebitda", positive=True)
         comps.append({
             "name": _text(c.get("name"), f"$.comps[{i}].name"),
             "market_cap": _number(c.get("market_cap"), f"$.comps[{i}].market_cap", positive=True),
             "net_debt": _number(c.get("net_debt"), f"$.comps[{i}].net_debt"),
-            "revenue": _number(c.get("revenue"), f"$.comps[{i}].revenue", positive=True),
-            "ebitda": _number(c.get("ebitda"), f"$.comps[{i}].ebitda", positive=True),
+            "revenue": revenue,
+            "ebitda": ebitda,
             "net_income": _number(c.get("net_income"), f"$.comps[{i}].net_income", positive=True),
             "revenue_growth": _number(c.get("revenue_growth", 0.0), f"$.comps[{i}].revenue_growth"),
-            "ebitda_margin": _number(c.get("ebitda_margin", c.get("ebitda", 0) / c.get("revenue", 1)),
-                                     f"$.comps[{i}].ebitda_margin"),
+            "ebitda_margin": _number(c.get("ebitda_margin", ebitda / revenue), f"$.comps[{i}].ebitda_margin"),
         })
     precedents_raw = raw.get("precedents")
     if not isinstance(precedents_raw, list) or len(precedents_raw) < 3:

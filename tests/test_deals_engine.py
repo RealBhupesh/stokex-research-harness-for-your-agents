@@ -234,5 +234,68 @@ class AnalysisTests(unittest.TestCase):
         self.assertAlmostEqual(weighted, sum(r["probability"] * r["moic"] for r in rows.values()))
 
 
+
+class ReviewRegressionTests(unittest.TestCase):
+    """Cases a reviewer found that the validator accepted but the model mishandled."""
+
+    def test_non_positive_ltm_ebitda_and_zero_revenue_comps_are_rejected(self):
+        for raw, code in ((modified(textbook_raw(), historicals__opex=[30.0, 60.0]), "LTM_EBITDA_NOT_POSITIVE"),
+                          (modified(textbook_raw(), comps__0__revenue=0.0), "DEAL_CASE_INVALID")):
+            with self.subTest(code=code):
+                with self.assertRaises(DealCaseError) as caught:
+                    load_case(raw)
+                self.assertEqual(caught.exception.code, code)
+
+    def test_large_rollover_does_not_break_the_bid_solver(self):
+        case = load_case(modified(demo_raw(), transaction__rollover_pct=0.3, monte_carlo__paths=10))
+        bids = breakevens(case)
+        self.assertIsNotNone(bids["max_bid"])
+
+    def test_terminal_growth_near_wacc_gives_na_cells_not_a_crash(self):
+        case = load_case(modified(demo_raw(), valuation__terminal_growth=0.125, monte_carlo__paths=10))
+        grid = sensitivities(case)["dcf_wacc_growth"]["values"]
+        self.assertIsNone(grid[0][-1])
+        with self.assertRaises(DealCaseError) as caught:
+            dcf(case, discount_rate=0.10, terminal_growth=0.11)
+        self.assertEqual(caught.exception.code, "TERMINAL_GROWTH_TOO_HIGH")
+
+    def test_all_equity_deal_runs(self):
+        case = load_case(modified(textbook_raw(), debt__0__ebitda_multiple=0.0))
+        sens = sensitivities(case)
+        self.assertTrue(all(v is None for row in sens["irr_leverage_exit"]["values"] for v in row))
+        self.assertEqual(breakevens(case)["debt_capacity"], {})
+
+    def test_holdco_interest_is_not_deductible_before_the_merger(self):
+        raw = modified(textbook_raw(), projection__tax_rate=0.25, debt__0__deductible_from_year=2)
+        fin = run_lbo(load_case(raw))["statements"]
+        # Year 1: profit 12 plus the 8 of interest that cannot be deducted; afterwards only the profit is taxed.
+        self.assertAlmostEqual(fin["non_deductible_interest"][0], 8.0)
+        self.assertAlmostEqual(fin["tax"][0], 0.25 * 20)
+        self.assertAlmostEqual(fin["non_deductible_interest"][1], 0.0)
+
+    def test_probability_weighted_irr_is_the_irr_of_expected_proceeds(self):
+        from stockex.deals.analysis import scenario_table
+        case = load_case(demo_raw())
+        weighted = scenario_table(case)["probability_weighted"]
+        self.assertAlmostEqual(weighted["irr"], weighted["moic"] ** (1 / case.transaction["holding_years"]) - 1)
+        self.assertGreater(weighted["irr"], weighted["average_irr"])
+
+    def test_debt_capacity_is_the_leverage_where_covenants_start_to_break(self):
+        case = load_case(modified(demo_raw(), monte_carlo__paths=10))
+        bids = breakevens(case)
+        capacity, leverage = bids["debt_capacity"]["base"], bids["leverage"]
+        below = run_lbo(case, leverage_scale=(capacity - 0.01) / leverage)["covenants"]["first_breach"]
+        above = run_lbo(case, leverage_scale=(capacity + 0.01) / leverage)["covenants"]["first_breach"]
+        self.assertIsNone(below)
+        self.assertIsNotNone(above)
+
+    def test_dscr_is_after_the_working_capital_build(self):
+        result = run_lbo(load_case(demo_raw()))
+        plan, fin, cov = result["plan"], result["statements"], result["covenants"]
+        service = fin["cash_interest"][0] + fin["revolver_interest"][0] + fin["undrawn_fee"][0] + fin["mandatory"][0]
+        cfads = plan["ebitda"][0] - plan["capex"][0] - fin["tax"][0] - plan["delta_nwc"][0]
+        self.assertAlmostEqual(cov["dscr"][0], cfads / service)
+
+
 if __name__ == "__main__":
     unittest.main()

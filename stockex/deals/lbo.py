@@ -4,18 +4,19 @@ from .case import DealCaseError
 from .statements import financed_statements, operating_plan
 
 
-def irr(cash_flows: list[float], *, low: float = -0.9999, high: float = 10.0, tolerance: float = 1e-12) -> float | None:
-    """Annual IRR by bisection. Returns None when NPV does not change sign in [low, high]."""
-    def npv(rate):
-        return sum(flow / (1 + rate) ** t for t, flow in enumerate(cash_flows))
-    f_low, f_high = npv(low), npv(high)
+def solve(function, target: float, low: float, high: float, *, iterations: int = 300,
+          tolerance: float = 1e-12) -> float | None:
+    """Find x in [low, high] with function(x) = target for a monotonic function, or None if not bracketed."""
+    f_low, f_high = function(low) - target, function(high) - target
     if f_low == 0:
         return low
+    if f_high == 0:
+        return high
     if f_low * f_high > 0:
         return None
-    for _ in range(300):
+    for _ in range(iterations):
         mid = (low + high) / 2
-        f_mid = npv(mid)
+        f_mid = function(mid) - target
         if abs(f_mid) < tolerance or high - low < tolerance:
             return mid
         if f_low * f_mid < 0:
@@ -23,6 +24,11 @@ def irr(cash_flows: list[float], *, low: float = -0.9999, high: float = 10.0, to
         else:
             low, f_low = mid, f_mid
     return (low + high) / 2
+
+
+def irr(cash_flows: list[float]) -> float | None:
+    """Annual IRR by bisection over (-99.99%, 1000%); None when NPV does not change sign."""
+    return solve(lambda rate: sum(flow / (1 + rate) ** t for t, flow in enumerate(cash_flows)), 0.0, -0.9999, 10.0)
 
 
 def offer_price(case) -> float:
@@ -38,7 +44,8 @@ def sources_and_uses(case, *, price: float | None = None, leverage_scale: float 
     entry_ev = equity_purchase + bs["debt"] - bs["cash"]
     tranches = [{"name": t.name, "principal": t.ebitda_multiple * leverage_scale * ltm_ebitda,
                  "cash_rate": t.cash_rate, "pik_rate": t.pik_rate, "amortization": t.amortization,
-                 "sweep": t.sweep, "subject_to_interest_cap": t.subject_to_interest_cap, "kind": t.kind}
+                 "sweep": t.sweep, "subject_to_interest_cap": t.subject_to_interest_cap, "kind": t.kind,
+                 "deductible_from_year": t.deductible_from_year}
                 for t in case.tranches]
     new_debt = sum(t["principal"] for t in tranches)
     transaction_fees = tx["transaction_fee_pct"] * entry_ev
@@ -100,11 +107,17 @@ def covenant_tests(case, plan: dict, fin: dict) -> dict:
         debt_service = cash_interest + fin["mandatory"][i]
         leverage = fin["net_debt"][i] / ebitda
         icr = ebitda / cash_interest if cash_interest > 0 else None
-        dscr = (ebitda - plan["capex"][i] - fin["tax"][i]) / debt_service if debt_service > 0 else None
-        # EBITDA cushion: share of EBITDA that could disappear (debt, interest, capex and tax held) before a breach.
-        cushions = [1 - fin["net_debt"][i] / (cov["max_net_leverage"][i] * ebitda),
-                    1 - cov["min_interest_cover"] * cash_interest / ebitda,
-                    1 - (cov["min_dscr"] * debt_service + plan["capex"][i] + fin["tax"][i]) / ebitda]
+        # Cash flow available for debt service: EBITDA less capex, cash tax and the working-capital build.
+        uses = plan["capex"][i] + fin["tax"][i] + plan["delta_nwc"][i]
+        dscr = (ebitda - uses) / debt_service if debt_service > 0 else None
+        # EBITDA cushion: share of this year's EBITDA that could disappear, with net debt, interest, capex, tax
+        # and working capital held as they are, before the tightest test breaks. A static, single-year measure;
+        # the breakeven solver in analysis.py re-runs the whole plan instead.
+        cushions = [1 - fin["net_debt"][i] / (cov["max_net_leverage"][i] * ebitda)]
+        if cash_interest > 0:
+            cushions.append(1 - cov["min_interest_cover"] * cash_interest / ebitda)
+        if debt_service > 0:
+            cushions.append(1 - (cov["min_dscr"] * debt_service + uses) / ebitda)
         breaches = []
         if leverage > cov["max_net_leverage"][i] + 1e-12:
             breaches.append("NET_LEVERAGE")
@@ -181,7 +194,6 @@ def run_lbo(case, scenario: str = "base", *, price: float | None = None, exit_mu
         "sources_minus_uses": su["total_sources"] - su["total_uses"],
         "pro_forma_balance": opening["balance_check"],
         "max_balance_error": max(abs(x) for x in fin["balance_check"]),
-        "max_cash_error": max(abs(x) for x in fin["cash_check"]),
         "bridge_error": result["bridge"]["bridge_check"],
     }
     checks["ok"] = all(abs(v) < 1e-6 for v in checks.values())

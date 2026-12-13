@@ -167,8 +167,9 @@ class AnnouncementProvenanceTests(unittest.TestCase):
         for kwargs in ({"min_confidence": 0}, {"min_confidence": float("nan")}, {"limit": -1}, {"limit": True}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 self.classify(**kwargs)
-        with self.assertRaises(ValueError):
-            classify_with_jev(self.db, Client(), clock=lambda: datetime(2026, 9, 21, tzinfo=timezone.utc))
+        # A judgment dated before the broadcast is rejected per row and counted, not fatal to the run.
+        result = classify_with_jev(self.db, Client(), clock=lambda: datetime(2026, 9, 21, tzinfo=timezone.utc))
+        self.assertEqual(result["errors"], 1)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM announcement_classifications").fetchone()[0], 0)
 
 

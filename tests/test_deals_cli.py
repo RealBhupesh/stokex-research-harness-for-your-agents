@@ -64,6 +64,14 @@ class MemoTests(unittest.TestCase):
         self.assertEqual(html.count("<svg"), 3)
         self.assertNotRegex(html, r"<script|https?://")
 
+    def test_downside_breach_paragraph_names_the_test_that_broke(self):
+        raw = modified(demo_raw(), covenants__min_dscr=0.5, covenants__max_net_leverage=[3.3, 3.3, 3.0, 2.75, 2.5],
+                       monte_carlo__paths=10)
+        case = load_case(raw)
+        text = to_markdown(case, analyze(case))
+        self.assertIn("net debt reaches", text)
+        self.assertNotIn("against a 0.50x minimum", text)
+
     def test_recommendation_rules(self):
         rec = recommendation(self.case, self.results)
         self.assertEqual(rec["decision"], "APPROVE WITH CONDITIONS")

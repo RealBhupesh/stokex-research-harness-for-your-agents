@@ -14,6 +14,7 @@ Conventions:
 - the same column is the same fiscal year on every time-series sheet.
 """
 
+from .charts import BarChart, Series
 from .formula_eval import Book, Evaluator
 from .xlsx import Workbook, address, column_letter
 
@@ -34,6 +35,7 @@ class _Builder:
         self.rows: dict[tuple[str, str], int] = {}
         self.next_row: dict[str, int] = {}
         self.pending: list = []
+        self.chart_specs: list = []
         self.expect: dict[tuple[str, int, int], float] = {}
         self.current = None
 
@@ -214,6 +216,7 @@ class _Builder:
         values = Evaluator(book).evaluate_all()
         for (sheet, row, col), value in values.items():
             self.wb.sheet(sheet).cells[(row, col)].value = value
+        self.add_charts(values)
         return self.wb
 
     def cover(self):
@@ -256,7 +259,8 @@ class _Builder:
                      "Every formula traces back to Inputs. Change the case selector (1 Base, 2 Upside, 3 Downside) or "
                      "the shifts on Inputs and the whole model updates.",
                      "Interest accrues on opening balances, so the model has no circular reference.",
-                     "Sensitivity and Football hold values computed by the STOCKEX engine; they do not update live.",
+                     "Sensitivity grids and football-field ranges are STOCKEX engine values; the value-creation waterfall "
+                     "and both charts on Football update live.",
                      "Sheets: Inputs, IS, BS, CF, Debt, Deal (sources and uses), Returns (exit, bridge, covenants), "
                      "WACC, DCF, Comps, Sensitivity, Football, Checks.",
                      "The STOCKEX test suite recomputes every formula in this file from the inputs and requires it to "
@@ -358,6 +362,8 @@ class _Builder:
             self.scalar(s, f"t{k}_sweep", "Receives cash sweep (1 = yes)", 1 if t.sweep else 0, fmt="int")
             self.scalar(s, f"t{k}_cap", "Interest caught by s.94B cap (1 = yes)", 1 if t.subject_to_interest_cap
                         else 0, fmt="int")
+            self.scalar(s, f"t{k}_deduct", "Interest tax-deductible from projection year (e.g. after a merger)",
+                        t.deductible_from_year, fmt="int")
             self.series(s, f"t{k}_amort", "Scheduled amortisation (% of original principal)",
                         proj=list(t.amortization), fmt="pct")
 
@@ -426,18 +432,26 @@ class _Builder:
         self.skip(s)
         self.header(s, "Tax schedule (interest limitation and losses)", historical=False, close_label="At close")
         D = "Debt"
-        self.series(s, "interest_for_cap", "Interest expense for the cap (cash + PIK + revolver)",
+        ks = range(len(self.case.tranches))
+        self.series(s, "non_deductible", "Interest not yet deductible (HoldCo debt before the merger)",
+                    proj=lambda i, col: "+".join(
+                        f"({self.ref(D, f't{k}_cash', col)}+{self.ref(D, f't{k}_pik', col)})*"
+                        f"IF({i + 1}<{self.ref('Inputs', f't{k}_deduct')},1,0)" for k in ks),
+                    expected=fin["non_deductible_interest"])
+        self.series(s, "interest_for_cap", "Deductible interest for the cap (cash + PIK + revolver)",
                     proj=lambda i, col: f"{self.ref(D, 'cash_interest', col)}+{self.ref(D, 'pik_interest', col)}+"
-                                        f"{self.ref(D, 'rev_interest', col)}+{self.ref(D, 'rev_fee', col)}",
+                                        f"{self.ref(D, 'rev_interest', col)}+{self.ref(D, 'rev_fee', col)}-"
+                                        f"{self.ref(s, 'non_deductible', col)}",
                     expected=fin["interest_for_cap"])
         self.series(s, "tax_ebitda", "Tax EBITDA (EBITDA + interest income)",
                     proj=lambda i, col: f"{self.ref(s, 'ebitda', col)}+{self.ref(s, 'other_income', col)}")
         self.series(s, "interest_cap", "Interest cap", proj=lambda i, col: f"Cap_Pct*{self.ref(s, 'tax_ebitda', col)}",
                     expected=fin["interest_cap"])
-        self.series(s, "subject_interest", "Interest on caught debt",
+        self.series(s, "subject_interest", "Deductible interest on caught debt",
                     proj=lambda i, col: "+".join(
                         f"({self.ref(D, f't{k}_cash', col)}+{self.ref(D, f't{k}_pik', col)})*"
-                        f"{self.ref('Inputs', f't{k}_cap')}" for k in range(len(self.case.tranches))))
+                        f"{self.ref('Inputs', f't{k}_cap')}*IF({i + 1}>={self.ref('Inputs', f't{k}_deduct')},1,0)"
+                        for k in ks))
         self.series(s, "disallowed", "Disallowed interest (carried forward)",
                     proj=lambda i, col: (f"IF({self.ref(s, 'subject_interest', col)}>Cap_Threshold,MIN(MAX(0,"
                                          f"{self.ref(s, 'interest_for_cap', col)}-{self.ref(s, 'interest_cap', col)}),"
@@ -451,8 +465,8 @@ class _Builder:
                     proj=lambda i, col: (f"{self.ref(s, 'carryforward', col - 1)}+{self.ref(s, 'disallowed', col)}-"
                                          f"{self.ref(s, 'cf_used', col)}"), expected=fin["carryforward"])
         self.series(s, "taxable_before", "Taxable income before losses",
-                    proj=lambda i, col: (f"{self.ref(s, 'pbt', col)}+{self.ref(s, 'disallowed', col)}-"
-                                         f"{self.ref(s, 'cf_used', col)}"))
+                    proj=lambda i, col: (f"{self.ref(s, 'pbt', col)}+{self.ref(s, 'non_deductible', col)}+"
+                                         f"{self.ref(s, 'disallowed', col)}-{self.ref(s, 'cf_used', col)}"))
         self.series(s, "loss_used", "Tax losses used",
                     proj=lambda i, col: (f"MIN({self.ref(s, 'tax_losses', col - 1)},MAX(0,"
                                          f"{self.ref(s, 'taxable_before', col)}))"), expected=fin["loss_used"])
@@ -467,6 +481,8 @@ class _Builder:
         self.note(s, "s.94B of the Income-tax Act, 1961 (carried into the Income-tax Act, 2025) caps deductible "
                      "interest on debt from, or guaranteed by, non-resident associated enterprises at 30% of EBITDA. "
                      "Confirm applicability with tax counsel.", 1)
+        self.note(s, "India has no tax consolidation: HoldCo interest is deductible against OpCo profit only after "
+                     "the two merge, so interest before that year is treated as lost.")
 
     def balance_sheet(self):
         c, s = self.case, "BS"
@@ -872,24 +888,35 @@ class _Builder:
                     proj=lambda i, col: (f"{self.ref('Debt', 'cash_interest', col)}+{self.ref('Debt', 'rev_interest', col)}+"
                                          f"{self.ref('Debt', 'rev_fee', col)}"))
         self.series(s, "c_icr", "Interest cover (EBITDA / cash interest)", fmt="mult2",
-                    proj=lambda i, col: f"{self.ref(s, 'c_ebitda', col)}/{self.ref(s, 'c_ci', col)}",
-                    expected=cov["interest_cover"] if None not in cov["interest_cover"] else None)
+                    proj=lambda i, col: (f"IF({self.ref(s, 'c_ci', col)}>0,{self.ref(s, 'c_ebitda', col)}/"
+                                         f"{self.ref(s, 'c_ci', col)},\"n/a\")"),
+                    expected=[x if x is not None else "n/a" for x in cov["interest_cover"]])
         self.series(s, "c_ds", "Debt service (cash interest + scheduled repayment)",
                     proj=lambda i, col: f"{self.ref(s, 'c_ci', col)}+{self.ref('Debt', 'mandatory', col)}")
-        self.series(s, "c_dscr", "DSCR ((EBITDA - capex - tax) / debt service)", fmt="mult2",
-                    proj=lambda i, col: (f"({self.ref(s, 'c_ebitda', col)}+{self.ref('CF', 'capex', col)}-"
-                                         f"{self.ref('IS', 'tax', col)})/{self.ref(s, 'c_ds', col)}"),
-                    expected=cov["dscr"] if None not in cov["dscr"] else None)
-        self.series(s, "c_cushion", "EBITDA cushion before the tightest covenant breaks", fmt="pct", kind="total",
-                    proj=lambda i, col: (f"MIN(1-{self.ref(s, 'c_nd', col)}/({self.ref(s, 'c_lev_max', col)}*"
-                                         f"{self.ref(s, 'c_ebitda', col)}),1-Min_ICR*{self.ref(s, 'c_ci', col)}/"
-                                         f"{self.ref(s, 'c_ebitda', col)},1-(Min_DSCR*{self.ref(s, 'c_ds', col)}-"
-                                         f"{self.ref('CF', 'capex', col)}+{self.ref('IS', 'tax', col)})/"
-                                         f"{self.ref(s, 'c_ebitda', col)})"),
+        self.series(s, "c_cfads", "Cash flow for debt service (EBITDA - capex - tax - working-capital build)",
+                    proj=lambda i, col: (f"{self.ref(s, 'c_ebitda', col)}+{self.ref('CF', 'capex', col)}-"
+                                         f"{self.ref('IS', 'tax', col)}+{self.ref('CF', 'nwc_change', col)}"))
+        self.series(s, "c_dscr", "DSCR (cash flow for debt service / debt service)", fmt="mult2",
+                    proj=lambda i, col: (f"IF({self.ref(s, 'c_ds', col)}>0,{self.ref(s, 'c_cfads', col)}/"
+                                         f"{self.ref(s, 'c_ds', col)},\"n/a\")"),
+                    expected=[x if x is not None else "n/a" for x in cov["dscr"]])
+
+        def lev_term(col):
+            return f"1-{self.ref(s, 'c_nd', col)}/({self.ref(s, 'c_lev_max', col)}*{self.ref(s, 'c_ebitda', col)})"
+
+        self.series(s, "c_cushion", "EBITDA cushion before the tightest covenant breaks (one year, rest held)",
+                    fmt="pct", kind="total",
+                    proj=lambda i, col: (f"MIN({lev_term(col)},IF({self.ref(s, 'c_ci', col)}>0,1-Min_ICR*"
+                                         f"{self.ref(s, 'c_ci', col)}/{self.ref(s, 'c_ebitda', col)},{lev_term(col)}),"
+                                         f"IF({self.ref(s, 'c_ds', col)}>0,1-(Min_DSCR*{self.ref(s, 'c_ds', col)}+"
+                                         f"{self.ref(s, 'c_ebitda', col)}-{self.ref(s, 'c_cfads', col)})/"
+                                         f"{self.ref(s, 'c_ebitda', col)},{lev_term(col)}))"),
                     expected=cov["ebitda_cushion"])
         self.series(s, "c_breach", "Breach flag (1 = any covenant or liquidity test fails)", fmt="int", kind="total",
                     proj=lambda i, col: (f"IF(OR({self.ref(s, 'c_lev', col)}>{self.ref(s, 'c_lev_max', col)},"
-                                         f"{self.ref(s, 'c_icr', col)}<Min_ICR,{self.ref(s, 'c_dscr', col)}<Min_DSCR,"
+                                         f"AND({self.ref(s, 'c_ci', col)}>0,{self.ref(s, 'c_ebitda', col)}<Min_ICR*"
+                                         f"{self.ref(s, 'c_ci', col)}),AND({self.ref(s, 'c_ds', col)}>0,"
+                                         f"{self.ref(s, 'c_cfads', col)}<Min_DSCR*{self.ref(s, 'c_ds', col)}),"
                                          f"{self.ref('Debt', 'after_revolver', col)}<0),1,0)"),
                     expected=[1.0 if b else 0.0 for b in cov["breaches"]])
 
@@ -971,8 +998,12 @@ class _Builder:
         n = float(self.n)
         self.section(s, "Valuation")
         self.scalar(s, "sum_pv", "Sum of PV of FCFF", lambda: f"SUM({self.span(s, 'pv', P)})", expected=d["sum_pv_fcff"])
+        self.scalar(s, "terminal_fcff", "Terminal-year FCFF, working capital normalised to grow at g",
+                    lambda: (f"{self.ref(s, 'fcff', last, absolute=True)}-{self.ref(s, 'nwc', last, absolute=True)}-"
+                             f"Terminal_Growth*{self.ref('BS', 'nwc', last, absolute=True)}"),
+                    expected=d["terminal_fcff"])
         self.scalar(s, "g_tv", "Terminal value: Gordon growth",
-                    lambda: f"{self.ref(s, 'fcff', last, absolute=True)}*(1+Terminal_Growth)/(WACC_Rate-Terminal_Growth)",
+                    lambda: f"{self.ref(s, 'terminal_fcff')}*(1+Terminal_Growth)/(WACC_Rate-Terminal_Growth)",
                     expected=d["gordon_terminal_value"])
         self.scalar(s, "g_pv", "PV of terminal value (Gordon)",
                     lambda: f"{self.ref(s, 'g_tv')}/(1+WACC_Rate)^({n}-0.5*Mid_Year)", expected=d["gordon_terminal_pv"])
@@ -1006,8 +1037,8 @@ class _Builder:
                     expected=d["implied_exit_multiple"])
         self.scalar(s, "implied_growth", "Perpetual growth implied by the exit multiple", fmt="pct2",
                     content=lambda: (f"({self.ref(s, 'x_tv')}/(1+WACC_Rate)^(0.5*Mid_Year)*WACC_Rate-"
-                                     f"{self.ref(s, 'fcff', last, absolute=True)})/({self.ref(s, 'x_tv')}/(1+WACC_Rate)^"
-                                     f"(0.5*Mid_Year)+{self.ref(s, 'fcff', last, absolute=True)})"),
+                                     f"{self.ref(s, 'terminal_fcff')})/({self.ref(s, 'x_tv')}/(1+WACC_Rate)^"
+                                     f"(0.5*Mid_Year)+{self.ref(s, 'terminal_fcff')})"),
                     expected=d["implied_terminal_growth"])
         self.scalar(s, "vs_unaffected", "Gordon value vs unaffected price", fmt="pct",
                     content=lambda: f"{self.ref(s, 'per_share_gordon')}/Unaffected_Price-1")
@@ -1168,19 +1199,24 @@ class _Builder:
     def football(self):
         s = "Football"
         r = self.results
-        self.sheet(s, "Valuation football field (per share)", "Static values from the STOCKEX engine.", tab=GREY)
+        self.sheet(s, "Valuation football field and value-creation waterfall",
+                   "Football ranges are engine values; the waterfall links live to Returns. The charts redraw on recalculation.",
+                   tab=GREY)
         ws = self.wb.sheet(s)
         ws.widths[LABEL] = 52
         row = self.take_row(s)
-        for col, text in ((LABEL, "Method"), (VALUE, "Low"), (VALUE + 1, "High"), (VALUE + 2, "Mid")):
+        for col, text in ((LABEL, "Method (per share)"), (VALUE, "Low"), (VALUE + 1, "High"), (VALUE + 2, "Range")):
             ws.set(row, col, text, style=self.style("header", "general", align=None if col == LABEL else "right"))
         ws.set(row, UNIT, None, style=self.style("header", "general"))
+        first = None
         for bar in r["football_field"]:
             row = self.take_row(s)
+            first = first or row
             ws.set(row, LABEL, bar["method"])
             ws.set(row, VALUE, bar["low"], style=self.style("calc", "price"))
             ws.set(row, VALUE + 1, bar["high"], style=self.style("calc", "price"))
-            ws.set(row, VALUE + 2, (bar["low"] + bar["high"]) / 2, style=self.style("calc", "price"))
+            self._put(s, row, VALUE + 2, (lambda row=row: f"E{row}-D{row}"), self.style("calc", "price"))
+        last = row
         self.skip(s)
         bids = r["breakevens"]
         for label, value in (("Unaffected price", self.case.market["unaffected_price"]),
@@ -1189,6 +1225,70 @@ class _Builder:
             row = self.take_row(s)
             ws.set(row, LABEL, label, style=self.styles.get(font="bold"))
             ws.set(row, VALUE, value if value is not None else "n/a", style=self.style("key", "price"))
+        self.chart_specs.append(("football", s, first, last))
+
+        # Waterfall data: an invisible base series lifts each step to where the previous one ended.
+        self.skip(s)
+        row = self.take_row(s)
+        for col, text in ((LABEL, "Value-creation waterfall (total equity)"), (VALUE, "Step"), (VALUE + 1, "Cumulative"),
+                          (VALUE + 2, "Base"), (VALUE + 3, "Increase"), (VALUE + 4, "Decrease"), (VALUE + 5, "Total")):
+            ws.set(row, col, text, style=self.style("header", "general", align=None if col == LABEL else "right"))
+        ws.set(row, UNIT, None, style=self.style("header", "general"))
+        for col in range(VALUE + 3, VALUE + 6):
+            ws.widths[col] = 12.5
+        steps = (("EBITDA growth", "b_growth"), ("Multiple change", "b_multiple"), ("Debt paydown", "b_delever"),
+                 ("Fees and costs", "b_fees"), ("Equity value created", "b_total"))
+        w_first = None
+        for k, (label, key) in enumerate(steps):
+            row = self.take_row(s)
+            w_first = w_first or row
+            ws.set(row, LABEL, label)
+            total = key == "b_total"
+            self._put(s, row, VALUE, (lambda key=key: self.ref("Returns", key)), self.style("link"))
+            prior = f"E{row - 1}" if k else "0"
+            self._put(s, row, VALUE + 1, (lambda row=row, prior=prior, total=total: f"D{row}" if total else
+                                          f"{prior}+D{row}"), self.style("calc"))
+            self._put(s, row, VALUE + 2, (lambda row=row, prior=prior, total=total: "0" if total else
+                                          f"MIN({prior},E{row})"), self.style("calc"))
+            self._put(s, row, VALUE + 3, (lambda row=row, total=total: "0" if total else f"MAX(D{row},0)"),
+                      self.style("calc"))
+            self._put(s, row, VALUE + 4, (lambda row=row, total=total: "0" if total else f"MAX(-D{row},0)"),
+                      self.style("calc"))
+            self._put(s, row, VALUE + 5, (lambda row=row, total=total: f"D{row}" if total else "0"), self.style("calc"))
+        self.chart_specs.append(("waterfall", s, w_first, row))
+
+    def add_charts(self, values: dict):
+        """Attach native bar charts once the workbook is evaluated, so each chart carries cached values."""
+        def column(sheet, col, rows):
+            return [values.get((sheet, r, col), self.wb.sheet(sheet).cells.get((r, col)).value) for r in rows]
+
+        def labels(sheet, rows):
+            return [self.wb.sheet(sheet).cells[(r, LABEL)].value for r in rows]
+
+        def ref(sheet, col, first, last):
+            letter = column_letter(col)
+            return f"{sheet}!${letter}${first}:${letter}${last}"
+
+        top = self.next_row["Football"] + 1     # zero-based anchor row just below the data tables
+        for kind, sheet, first, last in self.chart_specs:
+            rows = list(range(first, last + 1))
+            if kind == "football":
+                chart = BarChart(
+                    title="Valuation football field (Rs per share)", categories_ref=ref(sheet, LABEL, first, last),
+                    categories=labels(sheet, rows), horizontal=True, anchor=(1, top, 4, top + 22),
+                    value_min=float(int(0.85 * min(column(sheet, VALUE, rows)) / 50) * 50), series=[
+                        Series("Low", ref(sheet, VALUE, first, last), column(sheet, VALUE, rows)),
+                        Series("Range", ref(sheet, VALUE + 2, first, last), column(sheet, VALUE + 2, rows), "2F6DB5",
+                               labels=False)])
+            else:
+                chart = BarChart(
+                    title="Value-creation bridge (equity, INR crore)", categories_ref=ref(sheet, LABEL, first, last),
+                    categories=labels(sheet, rows), anchor=(5, top, 12, top + 22), series=[
+                        Series("Base", ref(sheet, VALUE + 2, first, last), column(sheet, VALUE + 2, rows)),
+                        Series("Increase", ref(sheet, VALUE + 3, first, last), column(sheet, VALUE + 3, rows), "1D7A46"),
+                        Series("Decrease", ref(sheet, VALUE + 4, first, last), column(sheet, VALUE + 4, rows), "B3261E"),
+                        Series("Total", ref(sheet, VALUE + 5, first, last), column(sheet, VALUE + 5, rows), "1F3864")])
+            self.wb.sheet(sheet).charts.append(chart)
 
     def checks(self):
         s = "Checks"

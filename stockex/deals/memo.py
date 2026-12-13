@@ -92,6 +92,9 @@ def _blocks(case, results) -> list:
     base_row = scen["rows"]["base"]
     b = r["bridge"]
     gain = b["total_equity_gain"]
+    bid_multiple = None if bids["max_bid"] is None else (
+        (bids["max_bid"] * case.market["diluted_shares"] + case.balance_sheet["debt"] - case.balance_sheet["cash"])
+        / case.ltm_ebitda)
     blocks = []
     add = blocks.append
 
@@ -113,8 +116,9 @@ def _blocks(case, results) -> list:
         f"equity is {pct(su['equity_contribution'], 0)} of the capitalisation.",
         f"Base case: {pct(r['irr'])} IRR and {mult(r['moic'], 2)} MOIC over {hold} years, exiting in {r['exit_year']} "
         f"at {mult(r['exit_multiple'])} EBITDA of {money(r['exit_ebitda'])}.",
-        (f"Probability-weighted across cases: {pct(scen['probability_weighted']['irr'])} IRR and "
-         f"{mult(scen['probability_weighted']['moic'], 2)} MOIC." if scen["probability_weighted"] else
+        (f"Probability-weighted across cases: {mult(scen['probability_weighted']['moic'], 2)} MOIC and an IRR of "
+         f"{pct(scen['probability_weighted']['irr'])} on the expected proceeds (the average of the case IRRs is "
+         f"{pct(scen['probability_weighted']['average_irr'])})." if scen["probability_weighted"] else
          "Only a base case was supplied."),
         (f"Monte Carlo ({mc['paths']:,} paths): median IRR {pct(mc['irr']['p50'])}, 5th-95th percentile "
          f"{pct(mc['irr']['p5'])} to {pct(mc['irr']['p95'])}; {pct(mc['probability_hurdle'], 0)} clear the hurdle, "
@@ -158,7 +162,10 @@ def _blocks(case, results) -> list:
     for t, sized in zip(case.tranches, su["tranches"]):
         coupon = pct(t.cash_rate, 2) + (f" cash + {pct(t.pik_rate, 2)} PIK" if t.pik_rate else " cash")
         rows.append([t.name, money(sized["principal"]), mult(sized["principal"] / su["ltm_ebitda"], 2), coupon,
-                     "Amortising, swept" if t.sweep else ("Amortising" if t.kind == "amortizing" else "Bullet")])
+                     ("Amortising" if t.kind == "amortizing" else "Bullet") + (", swept" if t.sweep else "")
+                     + ("" if t.deductible_from_year <= 1 else
+                        f"; interest deductible from {years[t.deductible_from_year - 1]}"
+                        if t.deductible_from_year <= len(years) else "; interest not deductible in the plan")])
     rows.append(["Revolver (undrawn at close)", money(case.revolver["commitment"]) + " commitment", "-",
                  pct(case.revolver["cash_rate"], 2), "Liquidity backstop"])
     rows.append(["Total debt", money(su["new_debt"]), mult(su["leverage"], 2), "", ""])
@@ -237,15 +244,23 @@ def _blocks(case, results) -> list:
         f"{pct(gordon['terminal_share'], 0)} of EV from the terminal value. That implies an exit multiple of "
         f"{mult(d['implied_exit_multiple'])}.",
         f"DCF (exit at {mult(d['exit_multiple'])}): {price(exit_['value_per_share'])} per share. That implies "
-        f"{pct(d['implied_terminal_growth'], 1)} perpetual growth, well above a sustainable nominal rate. The gap is "
-        "the usual India mid-cap tension: market multiples price in a longer high-growth runway than a five-year "
-        "explicit forecast captures.",
+        f"{pct(d['implied_terminal_growth'], 1)} perpetual growth, " + (
+            f"well above the {pct(d['terminal_growth'], 1)} terminal rate. The gap is the usual India mid-cap tension: "
+            "market multiples price in a longer high-growth runway than a five-year explicit forecast captures."
+            if d["implied_terminal_growth"] > d["terminal_growth"] + 0.01 else
+            f"below the {pct(d['terminal_growth'], 1)} terminal rate, so the exit multiple is conservative against "
+            "the DCF." if d["implied_terminal_growth"] < d["terminal_growth"] - 0.01 else
+            f"in line with the {pct(d['terminal_growth'], 1)} terminal rate."),
         f"Trading comps ({comps['basis']}): peers trade at a median {mult(comps['stats']['ev_ebitda']['median'])} EV/EBITDA "
         f"and {mult(comps['stats']['pe']['median'])} P/E. The target trades at "
         f"{mult(comps['target_multiples']['ev_ebitda'])} and {mult(comps['target_multiples']['pe'])} at the unaffected price.",
         f"Precedents: median {mult(prec['stats']['ev_ebitda']['median'])} LTM EBITDA and a "
         f"{pct(prec['stats']['premium']['median'], 0)} premium. The highest precedent is "
-        f"{mult(prec['stats']['ev_ebitda']['max'])}, above our ability to pay; expect competition from strategic buyers.",
+        f"{mult(prec['stats']['ev_ebitda']['max'])}" + (
+            f", above our ability to pay ({mult(bid_multiple)} LTM at the maximum bid); expect competition from "
+            "strategic buyers." if bid_multiple is not None and prec["stats"]["ev_ebitda"]["max"] > bid_multiple else
+            f", within our ability to pay ({mult(bid_multiple)} LTM at the maximum bid)." if bid_multiple is not None
+            else "."),
     ]))
 
     add(("h2", "7. Downside: what breaks the deal"))
@@ -253,6 +268,9 @@ def _blocks(case, results) -> list:
         ["Exit multiple for 1.0x (capital back)", mult(bids["exit_multiple_for_1x"])],
         ["Exit multiple for 2.0x", mult(bids["exit_multiple_for_2x"])],
         [f"Exit multiple for the {pct(tx['hurdle_irr'], 0)} hurdle", mult(bids["exit_multiple_for_hurdle_irr"])],
+        ["Debt capacity before any covenant breach (base / downside case)",
+         " / ".join(mult(bids["debt_capacity"][k], 2) for k in bids["debt_capacity"]) + f" vs {mult(su['leverage'], 2)} "
+         "structured" if bids["debt_capacity"] else "n/a"],
         ["EBITDA shortfall (every year) before the first covenant breach",
          pct(bids["ebitda_haircut_to_covenant_breach"])],
         ["EBITDA shortfall before cash runs out (revolver exhausted)", pct(bids["ebitda_haircut_to_liquidity_shortfall"])],
@@ -267,15 +285,17 @@ def _blocks(case, results) -> list:
         ["Maximum", *[mult(x, 2) for x in case.covenants["max_net_leverage"]]],
         ["Interest cover", *[mult(x, 2) for x in cov["interest_cover"]]],
         ["DSCR", *[mult(x, 2) for x in cov["dscr"]]],
-        ["EBITDA cushion", *[pct(x) for x in cov["ebitda_cushion"]]],
+        ["EBITDA cushion (one year, rest held)", *[pct(x) for x in cov["ebitda_cushion"]]],
     ]))
     if downside and downside["first_breach"]:
-        dl = run_lbo(case, "downside")
-        add(("p", f"The downside case breaches {', '.join(downside['first_breach']['tests'])} in "
-                  f"{downside['first_breach']['year']}, when DSCR falls to {mult(dl['covenants']['dscr'][downside['first_breach']['index']], 2)} "
-                  f"against a {mult(case.covenants['min_dscr'], 2)} minimum. Lenders would hold a cure or reset "
-                  "right. Negotiate equity-cure rights and a DSCR set below the downside path, or reduce scheduled "
-                  "amortisation in the first two years."))
+        add(("p", f"The downside case breaches in {downside['first_breach']['year']}: "
+                  + "; ".join(_breach_detail(case, test, downside["first_breach"]["index"])
+                              for test in downside["first_breach"]["tests"])
+                  + ". Lenders would hold a cure or reset right. Negotiate equity-cure rights and covenants set below "
+                    "the downside path, or reduce scheduled amortisation in the first two years."
+                  + (f" The downside case carries {mult(bids['debt_capacity']['downside'], 2)} of debt without a "
+                     f"breach, against {mult(su['leverage'], 2)} structured."
+                     if "downside" in bids["debt_capacity"] else "")))
 
     add(("h2", "8. India structuring considerations"))
     add(("p", "These are the points deal counsel and tax advisers need to confirm for this structure. Rules change; "
@@ -296,6 +316,11 @@ def _blocks(case, results) -> list:
         "upstreams. Section 67 of the Companies Act restricts a public company from giving financial assistance to buy "
         "its own shares, so OpCo security and debt push-down normally wait until the company is delisted and converted "
         "to private, or merged with the HoldCo.",
+        (f"No tax consolidation: HoldCo interest shields OpCo profit only after the two merge. The model treats "
+         f"{money(sum(fin['non_deductible_interest']))} of interest before the assumed merger as lost; a later merger "
+         "costs more." if sum(fin["non_deductible_interest"]) > 0 else
+         "No tax consolidation: HoldCo interest shields OpCo profit only after the two merge. The case assumes all "
+         "interest is deductible from year one; confirm the merger timetable."),
         f"Interest deductibility: the model applies a {pct(case.tax['interest_cap_pct_ebitda'], 0)}-of-EBITDA cap "
         f"(s.94B) to the HoldCo NCDs. That disallows {money(sum(fin['disallowed_interest']))} of interest over the "
         "plan; the disallowed amount is carried forward and deducted later as headroom allows. The cap applies only to "
@@ -309,8 +334,8 @@ def _blocks(case, results) -> list:
     add(("h2", "9. Key risks and mitigants"))
     add(("table", ["Risk", "Evidence from the model", "Mitigant / diligence"], [
         ["Margin expansion does not happen",
-         f"Plan takes EBITDA margin from {pct(margin0)} to {pct(base_row['exit_ebitda_margin'])}; "
-         f"{pct(bids['ebitda_haircut_to_covenant_breach'])} lower EBITDA trips a covenant.",
+         f"Plan takes EBITDA margin from {pct(margin0)} to {pct(base_row['exit_ebitda_margin'])}; EBITDA "
+         f"{pct(bids['ebitda_haircut_to_covenant_breach'])} below plan in every year trips a covenant.",
          "Procurement and pricing diligence on the commodity spice basket; management incentive tied to EBITDA."],
         ["Exit multiple compresses",
          f"Each 1.0x of exit multiple moves IRR by about {points(_irr_per_turn(results))}; 1.0x is returned at "
@@ -371,6 +396,27 @@ def _blocks(case, results) -> list:
         "Monte Carlo paths are seeded and reproducible. Sensitivities and breakevens re-run the full integrated model.",
     ]))
     return blocks
+
+
+def _versus(value: float, limit: float) -> tuple[str, str]:
+    """Format a test value and its limit, adding a decimal when rounding would make them look equal."""
+    digits = 2 if mult(value, 2) != mult(limit, 2) else 3
+    return mult(value, digits), mult(limit, digits)
+
+
+def _breach_detail(case, test: str, index: int) -> str:
+    covenants = run_lbo(case, "downside")["covenants"]
+    cov = case.covenants
+    if test == "NET_LEVERAGE":
+        value, limit = _versus(covenants["net_leverage"][index], cov["max_net_leverage"][index])
+        return f"net debt reaches {value} EBITDA against a {limit} maximum"
+    if test == "INTEREST_COVER":
+        value, limit = _versus(covenants["interest_cover"][index], cov["min_interest_cover"])
+        return f"interest cover falls to {value} against a {limit} minimum"
+    if test == "DSCR":
+        value, limit = _versus(covenants["dscr"][index], cov["min_dscr"])
+        return f"DSCR falls to {value} against a {limit} minimum"
+    return "cash falls below the minimum even with the revolver fully drawn"
 
 
 def _irr_per_turn(results) -> float:

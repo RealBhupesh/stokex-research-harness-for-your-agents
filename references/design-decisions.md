@@ -1,5 +1,21 @@
 # Decision-value filter
 
+## Version 5.5 review fixes and deal-engine depth
+
+- A full-codebase review found point-in-time and correctness bugs. Each was fixed with a regression test:
+  - splits after a weekday holiday were not inferred;
+  - reference files defaulted to import-time availability, so backtests ignored them;
+  - expiry rolls produced fake open-interest swings;
+  - scans skipped impact costs that backtests charged;
+  - evidence packets listed fields that only appeared after the cutoff;
+  - records accepted at ingest were never returned.
+- HoldCo interest is deductible only from the merger year, because India has no tax consolidation and modelling the tax shield from day one overstates returns.
+- DSCR now deducts the working-capital build, as lenders do. The DCF terminal year is normalised so working capital grows at the terminal rate.
+- The probability-weighted IRR is the IRR of the expected proceeds. An average of scenario IRRs understates the expected return; the memo shows both.
+- Added debt capacity: the most leverage each case carries without a covenant breach.
+- Added native Excel charts (football field, waterfall). A deal team reads the picture before the table.
+- Inputs the model could not honour are now coded validation errors rather than crashes or silent nonsense: non-positive LTM EBITDA, terminal growth at or above WACC, all-PIK structures, all-equity deals and large rollovers.
+
 ## Version 5.4 private equity deal engine
 
 - Added an integrated deal engine (three statements, LBO, WACC, DCF, comps, precedents) because control and take-private decisions need financing, covenants and exit paths modelled together, not a standalone DCF.

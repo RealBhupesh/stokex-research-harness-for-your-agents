@@ -110,6 +110,12 @@ def load_histories(
             continue
         series.append(row)
     if adjust:
+        # The market calendar, not this symbol's bars: a holiday is not a missed session.
+        market = 3 if start is not None else 2
+        sessions = [row[0] for row in connection.execute(
+            f"SELECT DISTINCT trade_date FROM bars WHERE {' AND '.join(clauses[:market])} ORDER BY trade_date",
+            params[:market],
+        )]
         explicit: dict[str, list] = {}
         for row in connection.execute(
             "SELECT symbol, ex_date, kind, factor FROM corporate_actions WHERE ex_date <= ? AND available_at <= ? ORDER BY ex_date",
@@ -119,7 +125,7 @@ def load_histories(
                 {"ex_date": row["ex_date"], "kind": row["kind"], "factor": row["factor"]}
             )
         for symbol, series in histories.items():
-            apply_adjustments(series, adjustment_events(series, explicit.get(symbol, [])))
+            apply_adjustments(series, adjustment_events(series, explicit.get(symbol, []), sessions))
     return histories
 
 
@@ -153,7 +159,11 @@ def trading_dates(connection, start: str, end: str) -> list[str]:
 
 def futures_history(connection, as_of: str, *, symbols: list[str] | None = None, start: str | None = None,
                     known_at: str | None = None) -> dict:
-    """Per symbol and date: near-month future price, near-month OI and total futures OI."""
+    """Per symbol and date: near-month future price, near-month OI and total futures OI.
+
+    ``contracts`` maps each open expiry to its price and OI, so changes can be
+    measured on the same contracts across dates.
+    """
     clauses = ["instrument = 'FUT'", "trade_date <= ?", "available_at <= ?", "expiry >= trade_date"]
     params: list = [as_of, cutoff(as_of, known_at)]
     if start is not None:
@@ -177,12 +187,14 @@ def futures_history(connection, as_of: str, *, symbols: list[str] | None = None,
             by_date[row["trade_date"]] = {
                 "near_expiry": row["expiry"], "near_price": price, "near_oi": oi,
                 "next_oi": 0, "total_oi": oi, "volume": row["volume"] or 0,
+                "contracts": {row["expiry"]: {"price": price, "oi": oi}},
             }
         else:
             if day["next_oi"] == 0 and row["expiry"] != day["near_expiry"]:
                 day["next_oi"] = oi
             day["total_oi"] += oi
             day["volume"] += row["volume"] or 0
+            day["contracts"][row["expiry"]] = {"price": price, "oi": oi}
     return result
 
 
@@ -275,7 +287,7 @@ def announcements_between(connection, start: str, end: str, *, known_at: str | N
     research_cutoff = cutoff(end, known_at)
     rows = connection.execute(
         "SELECT * FROM announcements WHERE broadcast_at >= ? AND broadcast_at <= ? ORDER BY broadcast_at",
-        (f"{start}T00:00:00Z", min(cutoff(end), research_cutoff)),
+        (f"{start}T00:00:00Z", cutoff(end)),
     ).fetchall()
     annotations = connection.execute(
         "SELECT * FROM announcement_classifications WHERE judged_at <= ? AND broadcast_at >= ? AND broadcast_at <= ? "

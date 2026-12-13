@@ -11,13 +11,13 @@ from finance_helpers import size_cash_trade
 from stockex.signals.fo import bs_price, fo_features, implied_vol, oi_quadrant, option_context
 from stockex.signals.indicators import atr, compute_features, rolling_max, rolling_min, sma
 from stockex.signals.regime import classify_regime
-from stockex.signals.risk_plan import Rejection, TradePlan, build_plan
+from stockex.signals.risk_plan import DEFAULT_RISK_PARAMS, Rejection, TradePlan, build_plan
 from stockex.signals.setups import SETUPS, SetupContext, Signal, evaluate_setups
 
 
-def run(series, *, bench_return=0.0, fo=None, deals=(), events=None, regime="RISK_ON", names=None):
+def run(series, *, bench_return=0.0, fo=None, deals=(), events=None, catalysts=None, regime="RISK_ON", names=None):
     f = compute_features(series, fx.benchmark_for(series, bench_return))
-    ctx = SetupContext(fo=fo, deals=list(deals), events=events or {}, regime=regime)
+    ctx = SetupContext(fo=fo, deals=list(deals), events=events or {}, catalysts=catalysts or {}, regime=regime)
     return f, evaluate_setups(f, len(series) - 1, ctx, names)
 
 
@@ -77,8 +77,10 @@ class FoTests(unittest.TestCase):
     def test_fo_features_align_and_compute_changes(self):
         dates = ["2026-09-21", "2026-09-22"]
         futures = {
-            "2026-09-21": {"near_expiry": "2026-09-29", "near_price": 100.0, "near_oi": 900, "next_oi": 100, "total_oi": 1000, "volume": 1},
-            "2026-09-22": {"near_expiry": "2026-09-29", "near_price": 103.0, "near_oi": 800, "next_oi": 400, "total_oi": 1200, "volume": 1},
+            "2026-09-21": {"near_expiry": "2026-09-29", "near_price": 100.0, "near_oi": 900, "next_oi": 100, "total_oi": 1000, "volume": 1,
+                           "contracts": {"2026-09-29": {"price": 100.0, "oi": 900}, "2026-10-27": {"price": 100.5, "oi": 100}}},
+            "2026-09-22": {"near_expiry": "2026-09-29", "near_price": 103.0, "near_oi": 800, "next_oi": 400, "total_oi": 1200, "volume": 1,
+                           "contracts": {"2026-09-29": {"price": 103.0, "oi": 800}, "2026-10-27": {"price": 103.5, "oi": 400}}},
         }
         fo = fo_features(dates, futures)
         self.assertEqual(fo["quadrant"], ["NEUTRAL", "LONG_BUILDUP"])
@@ -86,6 +88,22 @@ class FoTests(unittest.TestCase):
         self.assertAlmostEqual(fo["rollover"][1], 400 / 1200)
         self.assertEqual(fo["days_to_expiry"][1], 7)
         self.assertFalse(any(fo_features(dates, None)["in_fo"]))
+
+    def test_fo_changes_ignore_the_expired_contract(self):
+        # Day after expiry: the old near month is gone, the next month became near.
+        dates = ["2026-09-29", "2026-09-30"]
+        futures = {
+            "2026-09-29": {"near_expiry": "2026-09-29", "near_price": 100.0, "near_oi": 1000, "next_oi": 500,
+                           "total_oi": 1500, "volume": 1,
+                           "contracts": {"2026-09-29": {"price": 100.0, "oi": 1000}, "2026-10-27": {"price": 101.0, "oi": 500}}},
+            "2026-09-30": {"near_expiry": "2026-10-27", "near_price": 103.0, "near_oi": 520, "next_oi": 50,
+                           "total_oi": 570, "volume": 1,
+                           "contracts": {"2026-10-27": {"price": 103.0, "oi": 520}, "2026-11-24": {"price": 104.0, "oi": 50}}},
+        }
+        fo = fo_features(dates, futures)
+        self.assertAlmostEqual(fo["oi_chg1"][1], 520 / 500 - 1)
+        self.assertAlmostEqual(fo["fut_ret1"][1], 103 / 101 - 1)
+        self.assertEqual(fo["quadrant"][1], "LONG_BUILDUP")
 
 
 class RegimeTests(unittest.TestCase):
@@ -142,7 +160,8 @@ class SetupTests(unittest.TestCase):
             else:
                 price = series.close[i]
             futures[day] = {"near_expiry": "2030-01-01", "near_price": price, "near_oi": oi,
-                            "next_oi": 0, "total_oi": oi, "volume": 1}
+                            "next_oi": 0, "total_oi": oi, "volume": 1,
+                            "contracts": {"2030-01-01": {"price": price, "oi": oi}}}
         return fo_features(series.dates, futures)
 
     def test_long_buildup_and_short_covering(self):
@@ -193,6 +212,15 @@ class SetupTests(unittest.TestCase):
         _, signals = run(series, names=["EARNINGS_GAP_DRIFT"])
         self.assertEqual(signals[0].catalyst["type"], "UNEXPLAINED_GAP")
         _, signals = run(series, events={series.dates[-2]: "RESULTS"}, names=["EARNINGS_GAP_DRIFT"])
+        self.assertEqual((signals[0].catalyst["type"], signals[0].catalyst["verified"]), ("RESULTS", True))
+        jev = {series.dates[-2]: {"type": "ORDER_WIN", "source": "Jev interpretation of NSE announcement",
+                                  "verified": False}}
+        _, signals = run(series, catalysts=jev, names=["EARNINGS_GAP_DRIFT"])
+        self.assertEqual((signals[0].catalyst["type"], signals[0].catalyst["verified"]), ("ORDER_WIN", False))
+        nse = {series.dates[-3]: {"type": "RESULTS", "source": "NSE announcement", "verified": True}}
+        _, signals = run(series, catalysts=nse, names=["EARNINGS_GAP_DRIFT"])
+        self.assertEqual((signals[0].catalyst["source"], signals[0].catalyst["verified"]), ("NSE announcement", True))
+        _, signals = run(series, events={series.dates[-2]: "RESULTS"}, catalysts=jev, names=["EARNINGS_GAP_DRIFT"])
         self.assertEqual((signals[0].catalyst["type"], signals[0].catalyst["verified"]), ("RESULTS", True))
         filled = hold[:2] + (last * 0.99,) + hold[3:]
         _, signals = run(fx.make_series(bars + [gap, filled]), names=["EARNINGS_GAP_DRIFT"])
@@ -263,9 +291,23 @@ class RiskPlanTests(unittest.TestCase):
         expected = 100 * (small.position_value / 2e8) ** 0.5
         self.assertAlmostEqual(small.impact_bps_per_side, round(expected, 2), places=1)
         self.assertGreater(small.round_trip_cost_per_share, 101.1 * 45 / 10_000)
+        defaulted = build_plan(self.signal(), self.bar)
+        self.assertEqual(DEFAULT_RISK_PARAMS["capital"], 1_000_000)
+        self.assertGreater(defaulted.shares, 0)
+        self.assertGreater(defaulted.impact_bps_per_side, 0)
         crushed = build_plan(self.signal(), dict(self.bar, value_med20=6e7),
                              params={"capital": 50_000_000, "impact_coefficient_bps": 2000, "max_participation": 1})
         self.assertEqual(crushed.code, "REWARD_RISK_TOO_LOW")
+
+
+
+class ClosePositionTests(unittest.TestCase):
+    def test_single_price_bars_use_the_previous_close(self):
+        # Flat (locked) bars: first bar neutral, locked up = strong, locked down = weak, unchanged = neutral.
+        bars = [(100, 100, 100, 100, 1000, 50), (110, 110, 110, 110, 1000, 50),
+                (99, 99, 99, 99, 1000, 50), (99, 99, 99, 99, 1000, 50)]
+        features = compute_features(fx.make_series(bars))
+        self.assertEqual(features.columns["close_position"], [0.5, 1.0, 0.0, 0.5])
 
 
 if __name__ == "__main__":

@@ -66,13 +66,21 @@ def position_risk_budget(portfolio_value, max_loss_fraction, entry_price,
     if portfolio <= 0 or not 0 < loss_fraction <= 1 or not entry > invalidation >= 0:
         raise ValueError("Require positive portfolio, loss fraction in (0,1], and entry above nonnegative invalidation")
     loss_budget = portfolio * loss_fraction
-    per_share_loss = entry - invalidation
-    shares = math.floor(loss_budget / per_share_loss)
+    # Round away binary float error (100 - 99.99) before flooring share counts.
+    per_share_loss = round(entry - invalidation, 8)
+    if per_share_loss <= 0:
+        raise ValueError("entry_price must exceed invalidation_price by a representable amount")
+    shares_by_risk = math.floor(round(loss_budget / per_share_loss, 8))
+    shares_by_capital = math.floor(round(portfolio / entry, 8))
+    shares = min(shares_by_risk, shares_by_capital)
     position_value = shares * entry
     return {
         "loss_budget": loss_budget,
         "per_share_loss": per_share_loss,
         "shares": shares,
+        "shares_by_risk": shares_by_risk,
+        "shares_by_capital": shares_by_capital,
+        "binding_limit": "risk_budget" if shares_by_risk <= shares_by_capital else "portfolio_value",
         "position_value": position_value,
         "planned_loss": shares * per_share_loss,
         "portfolio_weight": position_value / portfolio,

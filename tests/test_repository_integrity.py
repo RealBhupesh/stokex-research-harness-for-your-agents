@@ -86,6 +86,8 @@ class ManifestTests(unittest.TestCase):
             "stockex/deals/__init__.py",
             "stockex/deals/analysis.py",
             "stockex/deals/case.py",
+            "stockex/deals/charts.py",
+            "docs/project-overview.md",
             "stockex/deals/formula_eval.py",
             "stockex/deals/lbo.py",
             "stockex/deals/memo.py",

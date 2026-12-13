@@ -117,6 +117,8 @@ def point_in_time(records, decision_at):
 
 def brier_binary(probabilities, outcomes):
     probabilities = [finite(v, 'probability') for v in probabilities]
+    if not all(isinstance(v, bool) or (isinstance(v, (int, float)) and v in (0, 1)) for v in outcomes):
+        raise ValueError('Outcomes must be 0, 1 or booleans')
     outcomes = [int(v) for v in outcomes]
     if not probabilities or len(probabilities) != len(outcomes):
         raise ValueError('Equal nonempty probability and outcome arrays required')

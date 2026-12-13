@@ -108,7 +108,8 @@ class StoreRecordTests(unittest.TestCase):
             ("security_symbol", {"symbol_id": "sym1", "security_id": "sec1", "symbol": "EX"}, SecuritySymbolRecord),
             ("source", {"source_id": "src1", "publisher": "Publisher"}, SourceRecord),
             ("universe_membership", {"membership_id": "mem1", "universe_id": "u1", "security_id": "sec1"}, UniverseMembershipRecord),
-            ("corporate_action", {"action_id": "act1", "security_id": "sec1"}, CorporateActionRecord),
+            ("corporate_action", {"action_id": "act1", "security_id": "sec1", "available_at": "2026-01-01T00:00:00Z"},
+             CorporateActionRecord),
         ]
         for record_type, payload, expected_type in cases:
             with self.subTest(record_type=record_type):

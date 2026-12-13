@@ -9,7 +9,8 @@ import math
 
 
 DEFAULT_RISK_PARAMS = {
-    "capital": None,
+    # Same default as the backtest, so scans are sized and impact-priced as the scorecard measured.
+    "capital": 1_000_000,
     "risk_per_trade": 0.01,
     "max_position_pct": 0.20,
     "min_atr_stop": 1.0,

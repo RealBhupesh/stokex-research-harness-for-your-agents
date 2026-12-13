@@ -7,7 +7,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from decision_helpers import liquidity_exit_days, market_risk_metrics
+from decision_helpers import brier_binary, liquidity_exit_days, market_risk_metrics
 
 
 class MarketRiskMetricsTests(unittest.TestCase):
@@ -66,6 +66,15 @@ class LiquidityExitTests(unittest.TestCase):
         for inputs in invalid_cases:
             with self.subTest(inputs=inputs), self.assertRaises(ValueError):
                 liquidity_exit_days(**inputs)
+
+
+
+class BrierTests(unittest.TestCase):
+    def test_outcomes_must_be_binary(self):
+        self.assertAlmostEqual(brier_binary([0.9, 0.2], [1, False])["brier_score"], (0.01 + 0.04) / 2)
+        for outcomes in ([0.7, 1.9], [2, 0], ["1", 0]):
+            with self.subTest(outcomes=outcomes), self.assertRaises(ValueError):
+                brier_binary([0.9, 0.2], outcomes)
 
 
 if __name__ == "__main__":

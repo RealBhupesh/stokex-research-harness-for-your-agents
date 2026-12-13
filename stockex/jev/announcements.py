@@ -105,7 +105,8 @@ def classify_with_jev(connection, client, *, min_confidence: float = 0.6,
             if judged_at < broadcast_at:
                 raise ValueError("Classification cannot be known before the announcement broadcast")
             response_json = canonical_json(validated)
-        except JevError:
+        except (JevError, ValueError):
+            # One bad row (e.g. judged before broadcast) must not discard completed work.
             counts["errors"] += 1
             continue
         counts["kept_other" if applied == "OTHER" else "reclassified"] += 1

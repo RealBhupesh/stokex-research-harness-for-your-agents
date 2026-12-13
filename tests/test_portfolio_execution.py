@@ -61,5 +61,18 @@ class PositionRiskTests(unittest.TestCase):
         self.assertAlmostEqual(result["portfolio_weight"], 0.10)
 
 
+
+class PositionRiskBudgetTests(unittest.TestCase):
+    def test_a_tight_stop_cannot_size_beyond_the_portfolio(self):
+        result = position_risk_budget(1_000_000, 0.01, 100, 99.99)
+        self.assertEqual(result["shares"], 10_000)
+        self.assertEqual(result["binding_limit"], "portfolio_value")
+        self.assertLessEqual(result["portfolio_weight"], 1.0)
+
+    def test_float_error_does_not_lose_a_share(self):
+        result = position_risk_budget(100_000, 0.01, 1.1, 1.0)
+        self.assertEqual(result["shares_by_risk"], 10_000)
+
+
 if __name__ == "__main__":
     unittest.main()

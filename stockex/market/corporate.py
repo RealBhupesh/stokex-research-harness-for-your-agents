@@ -13,6 +13,7 @@ Bars before an ex-date are multiplied by the factor (prices) and divided by it
 ex-dates on or before the query's as-of date are applied.
 """
 
+from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
 import re
 
@@ -49,16 +50,28 @@ def _days_between(a: str, b: str) -> int:
     return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
 
 
-def adjustment_events(series, explicit: list[dict]) -> list[dict]:
-    """Explicit plus inferred adjustment events for one price series."""
+def _missed_session(previous: str, day: str, sessions: list[str] | None) -> bool:
+    """Whether the market traded strictly between two consecutive bars of one symbol."""
+    if sessions is None:
+        # No market calendar: assume only weekends are closed.
+        expected = date.fromisoformat(previous) + timedelta(days=1)
+        while expected.weekday() >= 5:
+            expected += timedelta(days=1)
+        return expected.isoformat() != day
+    return bisect_right(sessions, previous) < bisect_left(sessions, day)
+
+
+def adjustment_events(series, explicit: list[dict], sessions: list[str] | None = None) -> list[dict]:
+    """Explicit plus inferred adjustment events for one price series.
+
+    ``sessions`` is the market's sorted trading calendar (distinct imported
+    trade dates), so exchange holidays are not mistaken for missed sessions.
+    """
     events = [dict(event, source="CORPORATE_ACTIONS") for event in explicit]
     for i in range(1, len(series)):
         # PREV_CLOSE refers to the preceding exchange session, not necessarily
         # the preceding imported bar. Missing sessions must not erase returns.
-        expected = date.fromisoformat(series.dates[i - 1]) + timedelta(days=1)
-        while expected.weekday() >= 5:
-            expected += timedelta(days=1)
-        if expected.isoformat() != series.dates[i]:
+        if _missed_session(series.dates[i - 1], series.dates[i], sessions):
             continue
         previous_close, published = series.close[i - 1], series.prev_close[i]
         if not published or not previous_close:
@@ -71,6 +84,15 @@ def adjustment_events(series, explicit: list[dict]) -> list[dict]:
             continue
         events.append({"ex_date": day, "kind": "INFERRED", "factor": ratio, "source": "PREV_CLOSE"})
     return sorted(events, key=lambda event: event["ex_date"])
+
+
+def adjustment_factor(series, reference_date: str) -> float:
+    """Factor that puts a price quoted on ``reference_date`` on the series' adjusted scale."""
+    factor = 1.0
+    for event in getattr(series, "adjustments", []):
+        if event["ex_date"] > reference_date:
+            factor *= event["factor"]
+    return factor
 
 
 def apply_adjustments(series, events: list[dict]) -> None:

@@ -11,6 +11,8 @@ import re
 import zipfile
 from xml.sax.saxutils import escape
 
+from .charts import chart_xml, drawing_xml
+
 
 def column_letter(index: int) -> str:
     """1 -> A, 27 -> AA."""
@@ -76,7 +78,6 @@ FILLS = {
     "gray125": '<fill><patternFill patternType="gray125"/></fill>',
     "input": '<fill><patternFill patternType="solid"><fgColor rgb="FFFFF2CC"/><bgColor indexed="64"/></patternFill></fill>',
     "header": '<fill><patternFill patternType="solid"><fgColor rgb="FF1F3864"/><bgColor indexed="64"/></patternFill></fill>',
-    "band": '<fill><patternFill patternType="solid"><fgColor rgb="FFD9E1F2"/><bgColor indexed="64"/></patternFill></fill>',
     "key": '<fill><patternFill patternType="solid"><fgColor rgb="FFE2EFDA"/><bgColor indexed="64"/></patternFill></fill>',
 }
 BORDERS = {
@@ -154,7 +155,7 @@ class Worksheet:
         self.cells: dict[tuple[int, int], Cell] = {}
         self.widths: dict[int, float] = {}
         self.freeze: tuple[int, int] | None = None   # (rows above, columns left)
-        self.merges: list[str] = []
+        self.charts: list = []                       # charts.BarChart objects drawn on this sheet
 
     def set(self, row: int, col: int, value=None, *, formula: str | None = None, style: int = 0) -> str:
         if formula is not None and formula.startswith("="):
@@ -209,18 +210,19 @@ class Worksheet:
             max_row = max(r for r, _ in self.cells)
             max_col = max(c for _, c in self.cells)
             dimension = f"A1:{address(max_row, max_col)}"
-        merges = ""
-        if self.merges:
-            merges = f'<mergeCells count="{len(self.merges)}">' + "".join(
-                f'<mergeCell ref="{m}"/>' for m in self.merges) + "</mergeCells>"
         return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                 '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
                 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
                 f'{pr}<dimension ref="{dimension}"/>{view}<sheetFormatPr defaultRowHeight="13.8"/>{cols}'
-                f"<sheetData>{sheet_data}</sheetData>{merges}"
+                f"<sheetData>{sheet_data}</sheetData>"
                 '<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/>'
                 '<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>'
-                "</worksheet>")
+                + ('<drawing r:id="rId1"/>' if self.charts else "") + "</worksheet>")
+
+
+def _relationships(body: str) -> str:
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{body}</Relationships>')
 
 
 def _number(value) -> str:
@@ -309,6 +311,27 @@ class Workbook:
         app = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
                "<Application>STOCKEX</Application></Properties>")
+        chart_parts, drawing_overrides, chart_number = [], "", 0
+        for i, sheet in enumerate(self.sheets, 1):
+            if not sheet.charts:
+                continue
+            drawing = f"xl/drawings/drawing{i}.xml"
+            chart_rels = ""
+            for k, chart in enumerate(sheet.charts, 1):
+                chart_number += 1
+                chart_parts.append((f"xl/charts/chart{chart_number}.xml", chart_xml(chart)))
+                chart_rels += (f'<Relationship Id="rId{k}" Type="http://schemas.openxmlformats.org/officeDocument/'
+                               f'2006/relationships/chart" Target="../charts/chart{chart_number}.xml"/>')
+                drawing_overrides += (f'<Override PartName="/xl/charts/chart{chart_number}.xml" ContentType="'
+                                      'application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>')
+            chart_parts.append((drawing, drawing_xml(sheet.charts)))
+            chart_parts.append((f"xl/drawings/_rels/drawing{i}.xml.rels", _relationships(chart_rels)))
+            chart_parts.append((f"xl/worksheets/_rels/sheet{i}.xml.rels", _relationships(
+                '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+                f'drawing" Target="../drawings/drawing{i}.xml"/>')))
+            drawing_overrides += (f'<Override PartName="/{drawing}" ContentType="application/vnd.openxmlformats-'
+                                  'officedocument.drawing+xml"/>')
+        content_types = content_types.replace("</Types>", drawing_overrides + "</Types>")
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("[Content_Types].xml", content_types)
             archive.writestr("_rels/.rels", root_rels)
@@ -322,3 +345,5 @@ class Workbook:
             archive.writestr("xl/styles.xml", self.styles.xml())
             for i, sheet in enumerate(self.sheets, 1):
                 archive.writestr(f"xl/worksheets/sheet{i}.xml", sheet.xml(selected=i == 1))
+            for name, text in chart_parts:
+                archive.writestr(name, text)

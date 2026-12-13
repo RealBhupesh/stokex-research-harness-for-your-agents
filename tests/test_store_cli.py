@@ -198,6 +198,16 @@ class CliTests(unittest.TestCase):
             code = main(argv)
         return code, json.loads(stdout.getvalue()) if stdout.getvalue() else None, json.loads(stderr.getvalue()) if stderr.getvalue() else None
 
+    def test_read_only_commands_on_a_missing_database_fail_without_creating_it(self):
+        missing = self.root / "typo.sqlite3"
+        for argv in (["as-of", str(missing), "SEC", "f", "--cutoff", "2026-06-01T00:00:00Z"],
+                     ["integrity", str(missing)],
+                     ["packet", str(missing), "SEC", "--cutoff", "2026-06-01T00:00:00Z"]):
+            with self.subTest(command=argv[0]):
+                code, payload, error = self.call(argv)
+                self.assertEqual((code, payload, error["code"]), (2, None, "DATABASE_NOT_FOUND"))
+                self.assertFalse(missing.exists())
+
     def test_init_outputs_json(self):
         code, payload, error = self.call(["init", str(self.database)])
         self.assertEqual((code, payload["schema_version"], error), (0, SCHEMA_VERSION, None))

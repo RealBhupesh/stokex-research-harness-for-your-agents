@@ -6,7 +6,7 @@ These controls exist so the scanner's track record means something. Each one clo
 
 NSE bhavcopies carry raw prices, so a 1:5 split looks like an 80% crash and a false breakdown or breakout. Histories are back-adjusted before any signal is computed:
 
-- Import NSE's corporate-actions file (`market-import DB corporate_actions.csv`). Splits, bonuses and consolidations become factors; other purposes are counted and skipped.
+- Import NSE's corporate-actions file (`market-import DB corporate_actions.csv`). Splits, bonuses and consolidations become factors; other purposes are counted and skipped. Without `--available-at`, each action counts as known from 18:30 IST on its ex-date, so a historical file adjusts historical backtests.
 - Actions missing from that file are inferred from the bhavcopy itself. On an ex-date NSE publishes an adjusted `PREV_CLOSE`, so a gap of more than 2% between it and the previous close becomes an `INFERRED` adjustment. Rights issues are caught this way too.
 - Only ex-dates on or before the as-of date are applied. Each series lists its adjustments, and `market-status` counts the imported actions.
 
@@ -24,7 +24,7 @@ Picks are frozen with their plan and judge opinions. `journal-update` replays la
 
 ## 3. What PROVEN means
 
-A setup is `PROVEN` only when all of these hold (scorecard schema 2):
+A setup is `PROVEN` only when all of these hold (scorecard schema 3):
 
 - at least 30 trades and positive expectancy after costs;
 - the one-sided lower confidence bound of expectancy is above zero. The bound comes from a bootstrap that resamples whole signal days, because trades signalled on the same day move together. Its confidence is Bonferroni-corrected for the number of setups (or setup × regime groups) tested;
@@ -41,7 +41,7 @@ Each scorecard entry lists the lower bound, the confidence used, the number of s
 
 ## 5. Sectors and announcements
 
-- **Sectors.** Import an index constituent list (for example `ind_nifty500list.csv`) to map symbols to industries. Candidates gain 20- and 60-day strength against their industry. Scans keep at most two picks per industry (`max_per_sector`), and so does the portfolio backtest.
+- **Sectors.** Import an index constituent list (for example `ind_nifty500list.csv`) to map symbols to industries. The file carries no date, so pass `--available-at` with the date the list applied from; otherwise it counts only from the import date and historical backtests ignore it. Candidates gain 20- and 60-day strength against their industry. Scans keep at most two picks per industry (`max_per_sector`), and so does the portfolio backtest.
 - **Announcements.** Import NSE corporate announcements. They are keyword-classified on import; `announcements-classify --jev` lets Jev classify the ones left as `OTHER`.
   - Results, order wins, bonus/split, buyback, fund raises, promoter trades and M&A become catalysts on the first session whose end-of-day data could react (18:30 IST cutoff).
   - They label gaps and other picks automatically, alongside any `--events` file.

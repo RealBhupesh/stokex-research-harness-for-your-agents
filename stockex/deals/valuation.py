@@ -1,5 +1,6 @@
 """Standalone valuation: WACC build-up, unlevered DCF, trading comparables and precedent transactions."""
 
+from .case import DealCaseError
 from .statements import operating_plan
 
 
@@ -21,7 +22,7 @@ def summary(values: list[float]) -> dict:
             "mean": sum(values) / len(values), "q3": quartile(values, 3), "max": max(values)}
 
 
-def wacc(case, *, wacc_override: float | None = None) -> dict:
+def wacc(case) -> dict:
     v, tax_rate = case.valuation, case.projection["tax_rate"]
     peers = []
     for peer in v["peer_betas"]:
@@ -37,7 +38,7 @@ def wacc(case, *, wacc_override: float | None = None) -> dict:
     return {"peers": peers, "unlevered_beta": unlevered_beta, "target_debt_to_equity": debt_to_equity,
             "relevered_beta": relevered, "cost_of_equity": cost_of_equity, "after_tax_cost_of_debt": after_tax_debt,
             "weight_debt": weight_debt, "weight_equity": 1 - weight_debt,
-            "wacc": rate if wacc_override is None else wacc_override}
+            "wacc": rate}
 
 
 def standalone_net_debt(case) -> float:
@@ -52,12 +53,17 @@ def dcf(case, scenario: str = "base", *, discount_rate: float | None = None, ter
     growth = v["terminal_growth"] if terminal_growth is None else terminal_growth
     multiple = v["exit_multiple"] if exit_multiple is None else exit_multiple
     if rate <= growth:
-        raise ValueError("discount rate must exceed terminal growth")
+        raise DealCaseError("TERMINAL_GROWTH_TOO_HIGH",
+                            f"terminal growth {growth:.2%} must be below the discount rate {rate:.2%}",
+                            "$.valuation.terminal_growth")
     n, shift = case.years, 0.5 if v["mid_year"] else 0.0
     periods = [t + 1 - shift for t in range(n)]
     factors = [(1 + rate) ** -p for p in periods]
     pv_flows = [f * d for f, d in zip(plan["fcff"], factors)]
-    fcff_n, ebitda_n = plan["fcff"][-1], plan["ebitda"][-1]
+    ebitda_n = plan["ebitda"][-1]
+    # Normalise the terminal year: in perpetuity working capital grows at g, not at the last plan year's rate,
+    # so the plan's working-capital build is replaced by g x working capital.
+    fcff_n = plan["fcff"][-1] + plan["delta_nwc"][-1] - growth * plan["nwc"][-1]
     # A Gordon value of mid-year flows sits half a year before year end, hence the shorter discount period.
     gordon_tv = fcff_n * (1 + growth) / (rate - growth)
     gordon_pv = gordon_tv * (1 + rate) ** -(n - shift)
@@ -78,7 +84,7 @@ def dcf(case, scenario: str = "base", *, discount_rate: float | None = None, ter
 
     return {"scenario": scenario, "wacc": rate, "terminal_growth": growth, "exit_multiple": multiple,
             "periods": periods, "discount_factors": factors, "fcff": plan["fcff"], "pv_fcff": pv_flows,
-            "sum_pv_fcff": sum(pv_flows), "gordon_terminal_value": gordon_tv, "gordon_terminal_pv": gordon_pv,
+            "sum_pv_fcff": sum(pv_flows), "terminal_fcff": fcff_n, "gordon_terminal_value": gordon_tv, "gordon_terminal_pv": gordon_pv,
             "exit_terminal_value": exit_tv, "exit_terminal_pv": exit_pv, "implied_exit_multiple": implied_multiple,
             "implied_terminal_growth": implied_growth, "net_debt": net_debt, "plan": plan,
             "gordon": bridge(gordon_pv), "exit": bridge(exit_pv)}

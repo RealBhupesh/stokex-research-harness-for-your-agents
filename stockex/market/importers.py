@@ -16,6 +16,11 @@ fetches from the network):
   (symbol to industry map for sector strength and concentration caps).
 - ``announcements``: NSE corporate announcements, keyword-classified on import.
 
+Without ``--available-at``, dated rows become available at 18:30 IST on their
+own date (trade date, ban date, restriction start, ex-date), or at import time
+if that is earlier. Constituent lists carry no date and are stamped with the
+import date, so historical use needs ``--available-at``.
+
 Column matching ignores case, spaces and punctuation so NSE's padded headers
 work. Structural problems (missing columns, unparseable dates or numbers) fail
 the whole file with a line number; implausible rows are skipped and counted.
@@ -133,8 +138,15 @@ def _immutable_insert(connection, table: str, keys: tuple[str, ...], values: tup
     )
 
 
-def _reference_available_at(context) -> str:
-    return context.available_at or context.imported_at
+def _reference_available_at(context, effective_date: str) -> str:
+    """Override, else the effective date's end-of-day cutoff (or the import time if earlier).
+
+    A ban, restriction or corporate action is public by the end of the session
+    it takes effect, so historical imports are visible from that session.
+    """
+    if context.available_at:
+        return context.available_at
+    return min(context.imported_at, f"{effective_date}T{DEFAULT_AVAILABLE_TIME_UTC}Z")
 
 
 class _Rows:
@@ -363,7 +375,7 @@ def _import_fo_ban(connection, text: str, context) -> None:
             continue
         symbol = cells[-1].upper()
         _immutable_insert(connection, "restrictions", ("list_name", "symbol", "from_date"),
-                          ("FO_BAN", symbol, None, trade_date, trade_date, _reference_available_at(context)))
+                          ("FO_BAN", symbol, None, trade_date, trade_date, _reference_available_at(context, trade_date)))
         context.written += 1
 
 
@@ -372,13 +384,13 @@ def _import_restrictions(connection, rows: _Rows, context) -> None:
     for line, row in rows:
         context.line = line
         to_date = rows.get(row, "to_date")
+        from_date = parse_date(rows.get(row, "from_date"))
         _immutable_insert(
             connection, "restrictions", ("list_name", "symbol", "from_date"),
             (
                 rows.get(row, "list").upper(), rows.get(row, "symbol").upper(),
-                (rows.get(row, "stage") or None),
-                parse_date(rows.get(row, "from_date")),
-                parse_date(to_date) if to_date else None, _reference_available_at(context),
+                (rows.get(row, "stage") or None), from_date,
+                parse_date(to_date) if to_date else None, _reference_available_at(context, from_date),
             ),
         )
         context.written += 1
@@ -401,10 +413,11 @@ def _import_corporate_actions(connection, rows: _Rows, context) -> None:
             context.skip("PURPOSE_NOT_PRICE_ADJUSTING")
             continue
         kind, factor = parsed
+        ex_date = parse_date(ex_date)
         _immutable_insert(
             connection, "corporate_actions", ("symbol", "ex_date", "kind"),
-            (rows.get(row, "SYMBOL").upper(), parse_date(ex_date), kind, factor,
-             rows.get(row, "PURPOSE"), _reference_available_at(context)),
+            (rows.get(row, "SYMBOL").upper(), ex_date, kind, factor,
+             rows.get(row, "PURPOSE"), _reference_available_at(context, ex_date)),
         )
         context.written += 1
 

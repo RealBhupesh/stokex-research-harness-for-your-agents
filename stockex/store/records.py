@@ -1,7 +1,7 @@
 """Immutable, validated records for the point-in-time evidence store."""
 
 from dataclasses import dataclass, fields
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import math
 import re
@@ -37,6 +37,27 @@ def normalize_timestamp(value: str, path: str) -> str:
             "TIMESTAMP_PRECISION_UNSUPPORTED", path, "Timestamps must use whole-second precision"
         )
     return parsed.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def normalize_date(value: str, path: str) -> str:
+    """Return a calendar date as YYYY-MM-DD.
+
+    A plain date is kept unchanged. For backward compatibility a full timestamp
+    is accepted and its calendar date is kept as written, before any UTC
+    conversion, so an IST midnight does not become the previous UTC day.
+    """
+    if not isinstance(value, str):
+        raise StoreValidationError("DATE_INVALID", path, "Date must be a YYYY-MM-DD string")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError:
+            raise StoreValidationError("DATE_INVALID", path, "Date must be a valid YYYY-MM-DD value")
+    if not re.match(r"\d{4}-\d{2}-\d{2}T", value):
+        raise StoreValidationError("DATE_INVALID", path, "Date must be a YYYY-MM-DD value")
+    normalize_timestamp(value, path)
+    parse_value = re.sub(r"(?<=\d)[.,]0+(?=Z|[+-]|$)", "", value)
+    return datetime.fromisoformat(parse_value.replace("Z", "+00:00")).date().isoformat()
 
 
 def canonical_json(value: object) -> str:
@@ -155,8 +176,9 @@ _TYPES = {
 _TIMESTAMPS = {
     "published_at", "available_at", "retrieved_at", "valid_from", "valid_to",
     "period_start", "period_end", "effective_from", "effective_to", "ex_date",
-    "record_date", "effective_date", "value_date",
+    "record_date", "effective_date",
 }
+_DATES = {"value_date"}
 _ENUMS = {"exchange": {"NSE", "BSE"}, "status": {"ACTIVE", "MERGED", "DELISTED", "DISSOLVED", "UNKNOWN"}, "quality_status": {"VERIFIED", "PROVISIONAL", "ASSUMED_LAG", "QUARANTINED"},
           "value_type": {"NUMBER", "TEXT", "BOOLEAN", "DATE", "JSON"}}
 _REQUIRED = {
@@ -164,7 +186,7 @@ _REQUIRED = {
     "security_symbol": ("symbol_id", "security_id", "symbol"), "source": ("source_id", "publisher"),
     "observation": ("observation_id", "security_id", "field", "value_type", "source_id", "available_at"),
     "universe_membership": ("membership_id", "universe_id", "security_id"),
-    "corporate_action": ("action_id", "security_id"),
+    "corporate_action": ("action_id", "security_id", "available_at"),
 }
 
 
@@ -200,6 +222,9 @@ def validate_envelope(envelope: dict) -> Record:
     for key in _TIMESTAMPS:
         if normalized.get(key) is not None:
             normalized[key] = normalize_timestamp(normalized[key], f"record.{key}")
+    for key in _DATES:
+        if normalized.get(key) is not None:
+            normalized[key] = normalize_date(normalized[key], f"record.{key}")
     for start, end in (("valid_from", "valid_to"), ("period_start", "period_end"), ("effective_from", "effective_to")):
         if normalized.get(start) and normalized.get(end) and normalized[end] <= normalized[start]:
             _fail("INTERVAL_INVALID", f"record.{end}", "Interval end must be after start")
@@ -241,4 +266,11 @@ def validate_envelope(envelope: dict) -> Record:
     canonical_record.pop("metadata_json", None)
     canonical_record["metadata"] = metadata
     normalized["canonical_json"] = canonical_json({"record_type": record_type, "schema_version": 1, "record": canonical_record})
+    if record_type == "observation":
+        # Defaults fill stored columns only; canonical_json stays the submitted
+        # record so re-importing files stored before these defaults is idempotent.
+        if normalized.get("revision_of") is None and normalized.get("valid_from") is None:
+            normalized["valid_from"] = normalized["available_at"]
+        if normalized.get("quality_status") is None:
+            normalized["quality_status"] = "PROVISIONAL"
     return _TYPES[record_type](**normalized)

@@ -17,8 +17,12 @@ def verify_workbook(path, expectations: dict, *, tolerance: float = 1e-6) -> dic
     worst, failures = 0.0, []
     for (sheet, row, col), expected in expectations.items():
         got = evaluator.value(sheet, row, col)
-        error = abs(got - expected) if isinstance(got, (int, float)) and not isinstance(got, bool) else float("inf")
-        scaled = error / max(1.0, abs(expected))
+        if isinstance(expected, str):       # e.g. "n/a" where a covenant test does not apply
+            scaled = 0.0 if got == expected else float("inf")
+        elif isinstance(got, (int, float)) and not isinstance(got, bool):
+            scaled = abs(got - expected) / max(1.0, abs(expected))
+        else:
+            scaled = float("inf")
         worst = max(worst, scaled)
         if scaled > tolerance:
             failures.append({"cell": f"{sheet}!{row},{col}", "expected": expected, "workbook": got})

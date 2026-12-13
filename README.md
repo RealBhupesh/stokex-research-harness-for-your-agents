@@ -1,5 +1,24 @@
-# STOCKEX v5 Indian Equity Research and Trading OS
-Created 12 September 2026 and upgraded through 23 September 2026. This is a reusable research system, not a current stock recommendation or an empirically proven trading strategy.
+# STOCKEX: Indian equity research, trading and private-equity deal OS
+
+STOCKEX is an evidence-first research system for Indian equities, written in standard-library Python. It builds a point-in-time evidence base, tests short-term trading ideas walk-forward with statistics that refuse to credit luck, and underwrites buyouts with a three-statement LBO model. That model ships as a live-formula Excel workbook and an investment committee memo. Every number it produces can be traced and checked.
+
+![Project Saffron IC memo: recommendation, valuation football field and value-creation bridge](assets/deal-engine-preview.png)
+
+| Engine | What it answers | Run it |
+| --- | --- | --- |
+| **Private equity deal engine** | What can we pay, how do we finance it, and what breaks the deal? Covers the LBO, DCF, comps, covenants, debt capacity, Monte Carlo, an Excel model with native charts, and the IC memo. | `stockex deal-model examples/deals/project-saffron.json --out out/` |
+| **Short-term research lab** | Has this setup actually worked, after costs and out of sample? Covers NSE importers, nine setups, the hard risk plan, a walk-forward backtester and the forward-test journal. | `stockex backtest` / `stockex scan` |
+| **Point-in-time evidence store** | What did we know, and when? An append-only SQLite store queried at a cutoff. | `stockex packet` |
+
+**Why the numbers can be trusted.**
+- The deal workbook's 967 formulas are recomputed from the saved file by an independent evaluator. The 674 mapped cells must equal the Python engine, and LibreOffice recalculation is checked the same way.
+- Every period's balance sheet balances, sources equal uses, and the value-creation bridge reconciles to the cent.
+- A trading setup counts as `PROVEN` only with a multiple-testing-corrected bootstrap bound above zero.
+- The test suite runs on Python 3.10 to 3.14.
+
+New here? Read the [project brief](docs/project-overview.md). It covers the design principles, the decisions worth defending, how correctness is checked, and the limits.
+
+> Created 12 September 2026 and extended through December 2026. This is a reusable research system, not a current stock recommendation or an empirically proven trading strategy. The Project Saffron company and all its figures are fictional.
 
 ## Start
 Install the executable harness with Python 3.10 or later:
@@ -63,6 +82,7 @@ flowchart TD
 - `stockex/signals/`: indicators, F&O positioning (OI quadrant, rollover, PCR, IV), market regime, nine named setups, the hard risk plan and the scanner.
 - `stockex/deals/`: deal case validation, three-statement projection, LBO, WACC/DCF/comps, scenario and breakeven analysis, a dependency-free .xlsx writer with an independent formula evaluator, the Excel model builder and the IC memo.
 - `examples/deals/`: the illustrative Project Saffron case and its generated workbook, memo and results.
+- `docs/project-overview.md`: the one-page project brief.
 - `stockex/backtest/`: walk-forward backtester, statistical tests behind PROVEN, frozen setup scorecards and the forward-test journal.
 - `references/accuracy-controls.md`: corporate-action adjustment, the journal, the statistics behind PROVEN, execution realism, sectors, announcements and the walk-forward model.
 - `references/`: gated research rules for evidence, world drivers, attribution, normalization, forecasts, expectations, catalysts, management, relationships, risks, legal-credit, portfolio, execution and calibration.
@@ -111,13 +131,16 @@ The committed example, [Project Saffron](examples/deals/project-saffron/ic-memo.
 
 - **Integrated and checked.** Sources equal uses. The balance sheet balances and cash ties in every year, and the value-creation bridge reconciles to the equity gain.
 - **Excel equals the engine.** Every formula in the saved workbook (over 900) is recomputed from the inputs by an independent evaluator and must match the Python engine. The tests also have LibreOffice recalculate it from scratch whenever LibreOffice is installed.
+- **Native Excel charts.** The Football sheet carries a football field and a value-creation waterfall that redraw when the model recalculates.
 - **Downside first.** The model reports:
   - the exit multiples for 1.0x, 2.0x and the hurdle;
   - the EBITDA shortfall before a covenant breach and before cash runs out;
+  - debt capacity, the most leverage the base and downside cases carry without a covenant breach;
   - the maximum bid, the lower of the base-case hurdle price and the downside capital-preservation price;
   - a seeded Monte Carlo of outcomes.
 - **India-specific structure.** The memo covers:
   - HoldCo NCD acquisition finance;
+  - HoldCo interest that is deductible only after the HoldCo–OpCo merger (India has no tax consolidation);
   - the s.94B interest cap with carry-forward;
   - the 25.17% tax regime;
   - SEBI open-offer and delisting thresholds;

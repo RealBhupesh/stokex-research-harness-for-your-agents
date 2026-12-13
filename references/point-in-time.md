@@ -4,7 +4,7 @@ Every historical decision or backtest must reconstruct only information availabl
 
 ## Required fields
 
-For each observation retain: issuer/ISIN, field name, value and units, period start/end, source document ID, exchange broadcast or verified availability timestamp in IST, retrieval timestamp, revision ID, original/revised status, and `valid_until` when known. For prices retain exchange session, adjustment state and corporate-action version. For universe membership retain effective-in and effective-out dates.
+For each observation retain: issuer/ISIN, field name, value and units, period start/end, source document ID, exchange broadcast or verified availability timestamp in IST, retrieval timestamp, revision ID, original/revised status, and `valid_until` when known. For prices retain exchange session, adjustment state and corporate-action version. For universe membership retain effective-in and effective-out dates. In the evidence store, corporate-action `ex_date`, `record_date` and `effective_date` are stored as UTC timestamps, so supply each as UTC midnight of the intended date (for example `2026-05-15T00:00:00Z`); an IST midnight would become the previous day. Observation `value_date` is a plain `YYYY-MM-DD` date.
 
 ## Selection rule
 

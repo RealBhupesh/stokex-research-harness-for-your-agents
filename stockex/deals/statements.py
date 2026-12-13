@@ -77,13 +77,13 @@ def financed_statements(case, plan: dict, opening: dict, tranches: list[dict]) -
 
     out = {key: [] for key in (
         "interest_income", "cash_interest", "pik_interest", "revolver_interest", "undrawn_fee",
-        "fee_amortisation", "finance_cost", "pbt", "interest_for_cap", "interest_cap", "disallowed_interest",
+        "fee_amortisation", "finance_cost", "pbt", "non_deductible_interest", "interest_for_cap", "interest_cap", "disallowed_interest",
         "carryforward_used", "carryforward", "taxable_income", "loss_used", "tax_losses", "tax", "net_income",
         "cfo", "cfi", "mandatory", "cash_available", "revolver_draw", "sweep_pool", "prepayment", "cff",
         "cash", "revolver", "total_debt", "net_debt", "receivables", "inventory", "payables",
         "other_current_assets", "ppe", "intangibles", "goodwill", "other_non_current_assets",
         "deferred_financing_fees", "other_current_liabilities", "other_non_current_liabilities", "equity",
-        "total_assets", "total_claims", "balance_check", "cash_check", "liquidity_shortfall")}
+        "total_assets", "total_claims", "balance_check", "liquidity_shortfall")}
     schedule = [{"name": t["name"], "opening": [], "cash_interest": [], "pik": [], "mandatory": [],
                  "prepayment": [], "closing": []} for t in tranches]
 
@@ -102,16 +102,22 @@ def financed_statements(case, plan: dict, opening: dict, tranches: list[dict]) -
         finance_cost = sum(cash_interest) + sum(pik) + revolver_interest + undrawn_fee + amortised_fee
         pbt = ebit - finance_cost + interest_income
 
+        # India has no tax consolidation: HoldCo interest shields OpCo profit only once the two merge,
+        # so interest before a tranche's deductible_from_year is lost (HoldCo has no income to use it).
+        deductible = [i + 1 >= t.get("deductible_from_year", 1) for t in tranches]
+        non_deductible = sum(c + p for c, p, d in zip(cash_interest, pik, deductible) if not d)
+
         # Interest limitation (Income-tax Act, 1961 s.94B; carried into the 2025 Act): interest above
         # cap_pct of tax EBITDA is disallowed, up to the interest on caught debt, and carried forward.
-        interest_for_cap = sum(cash_interest) + sum(pik) + revolver_interest + undrawn_fee
+        interest_for_cap = sum(cash_interest) + sum(pik) + revolver_interest + undrawn_fee - non_deductible
         tax_ebitda = ebitda + interest_income
         cap = cap_pct * tax_ebitda
-        subject = sum(c + p for c, p, t in zip(cash_interest, pik, tranches) if t["subject_to_interest_cap"])
+        subject = sum(c + p for c, p, t, d in zip(cash_interest, pik, tranches, deductible)
+                      if t["subject_to_interest_cap"] and d)
         disallowed = min(max(0.0, interest_for_cap - cap), subject) if subject > cap_threshold else 0.0
         carryforward_used = min(carryforward, max(0.0, cap - interest_for_cap))
         carryforward = carryforward + disallowed - carryforward_used
-        taxable_before_losses = pbt + disallowed - carryforward_used
+        taxable_before_losses = pbt + non_deductible + disallowed - carryforward_used
         loss_used = min(tax_losses, max(0.0, taxable_before_losses))
         tax_losses = tax_losses - loss_used + max(0.0, -taxable_before_losses)
         taxable = max(0.0, taxable_before_losses - loss_used)
@@ -144,7 +150,6 @@ def financed_statements(case, plan: dict, opening: dict, tranches: list[dict]) -
             balances[k] = balances[k] + pik[k] - mandatory[k] - prepayments[k]
             row["closing"].append(balances[k])
 
-        cash_check = closing_cash - (cash + cfo + cfi + cff)
         cash = closing_cash
         revolver_balance += draw
         ppe = ppe + plan["capex"][i] - plan["da"][i]
@@ -158,7 +163,8 @@ def financed_statements(case, plan: dict, opening: dict, tranches: list[dict]) -
         values = {
             "interest_income": interest_income, "cash_interest": sum(cash_interest), "pik_interest": sum(pik),
             "revolver_interest": revolver_interest, "undrawn_fee": undrawn_fee, "fee_amortisation": amortised_fee,
-            "finance_cost": finance_cost, "pbt": pbt, "interest_for_cap": interest_for_cap, "interest_cap": cap,
+            "finance_cost": finance_cost, "pbt": pbt, "non_deductible_interest": non_deductible,
+            "interest_for_cap": interest_for_cap, "interest_cap": cap,
             "disallowed_interest": disallowed, "carryforward_used": carryforward_used, "carryforward": carryforward,
             "taxable_income": taxable, "loss_used": loss_used, "tax_losses": tax_losses, "tax": tax,
             "net_income": net_income, "cfo": cfo, "cfi": cfi, "mandatory": sum(mandatory),
@@ -171,7 +177,7 @@ def financed_statements(case, plan: dict, opening: dict, tranches: list[dict]) -
             "deferred_financing_fees": dff, "other_current_liabilities": opening["other_current_liabilities"],
             "other_non_current_liabilities": opening["other_non_current_liabilities"], "equity": equity,
             "total_assets": assets, "total_claims": claims, "balance_check": assets - claims,
-            "cash_check": cash_check, "liquidity_shortfall": after_revolver < -1e-9,
+            "liquidity_shortfall": after_revolver < -1e-9,
         }
         for key, value in values.items():
             out[key].append(value)

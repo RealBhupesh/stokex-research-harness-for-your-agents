@@ -1,3 +1,3 @@
 """STOCKEX deterministic research infrastructure."""
 
-__version__ = "5.4.0.dev1"
+__version__ = "5.5.0.dev1"

@@ -22,15 +22,6 @@ def sma(values: list, n: int) -> list:
     return out
 
 
-def ema(values: list, n: int) -> list:
-    out, alpha, current = [None] * len(values), 2 / (n + 1), None
-    for i, value in enumerate(values):
-        current = value if current is None else alpha * value + (1 - alpha) * current
-        if i >= n - 1:
-            out[i] = current
-    return out
-
-
 def _rolling_extreme(values: list, n: int, *, prior: bool, maximum: bool) -> list:
     """Rolling max/min over ``n`` bars with a monotonic deque (O(len)).
 
@@ -150,19 +141,15 @@ def compute_features(series: PriceSeries, benchmark: dict | None = None) -> Feat
     atr14, atr50 = atr(high, low, close, 14), atr(high, low, close, 50)
     columns: dict = {
         "sma20": sma(close, 20), "sma50": sma(close, 50), "sma200": sma(close, 200),
-        "ema20": ema(close, 20),
         "atr14": atr14,
         "atr_pct": [None if a is None else a / c for a, c in zip(atr14, close)],
         "atr_contraction": [None if a is None or b is None or not b else a / b for a, b in zip(atr14, atr50)],
-        "prior_high5": rolling_max(high, 5, prior=True),
         "prior_high20": rolling_max(high, 20, prior=True),
         "prior_high50": rolling_max(high, 50, prior=True),
         "prior_high252": rolling_max(high, 252, prior=True),
-        "prior_low5": rolling_min(low, 5, prior=True),
         "prior_low10": rolling_min(low, 10, prior=True),
         "prior_low20": rolling_min(low, 20, prior=True),
         "high252": rolling_max(high, 252),
-        "low252": rolling_min(low, 252),
         "vol_med20": rolling_median_prior(volume, 20),
         "value_med20": rolling_median_prior(s.value, 20),
         "deliv_avg20": rolling_mean_prior(s.delivery_pct, 20),
@@ -179,10 +166,11 @@ def compute_features(series: PriceSeries, benchmark: dict | None = None) -> Feat
             columns[f"bench_ret{window}"] = [None] * n
             columns[f"rs{window}"] = [None] * n
 
-    ranges = [h - l for h, l in zip(high, low)]
-    columns["nr7"] = [i >= 6 and ranges[i] == min(ranges[i - 6:i + 1]) for i in range(n)]
+    # A single-price bar (circuit lock) sits at the top when up, the bottom when down.
     columns["close_position"] = [
-        (c - l) / (h - l) if h > l else 1.0 for c, h, l in zip(close, high, low)
+        (c - l) / (h - l) if h > l else
+        0.5 if i == 0 or c == close[i - 1] else float(c > close[i - 1])
+        for i, (c, h, l) in enumerate(zip(close, high, low))
     ]
     columns["gap_pct"] = [None if i == 0 else s.open[i] / close[i - 1] - 1 for i in range(n)]
     columns["vol_ratio"] = [

@@ -29,6 +29,8 @@ Download these for each session and load them with `python -m stockex.cli market
 | Surveillance lists | ASM and GSM lists | Security-level surveillance stage |
 | F&O ban list | securities-in-ban-period file | Securities where new F&O positions are barred |
 
+Availability without `--available-at`: daily files count from 18:30 IST on their session; ban lists, surveillance rows and corporate actions count from 18:30 IST on their own date (ban trade date, restriction start, ex-date), or from the import time if that is earlier. Index constituent lists carry no date, so pass `--available-at` with the date the list applied from, or historical backtests will not see sectors.
+
 All of these are on nseindia.com under "All Reports" (equities and derivatives, daily) and the market-data and surveillance pages. NSE reorganises pages and renames files, so verify locations and column layouts at use time. Downloads are manual, or done in the agent's browser session. The harness does no automated scraping. Keep each file's download time and the session date it represents.
 
 Examples to evaluate, not required subscriptions: Screener.in for discovery, TradingView for chart review, Kite Connect for authorized market data. Check current pricing, entitlements, licensing, adjustments and API documentation before choosing. This package does not implement those integrations or presume any connector is connected. US-focused finance tools are not an automatic substitute for NSE/BSE coverage. A search-result snippet is not a complete filing.

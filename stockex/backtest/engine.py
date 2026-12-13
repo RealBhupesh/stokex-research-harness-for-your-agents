@@ -9,16 +9,16 @@ the open, and when a bar touches both the stop and a target, the stop wins.
 
 from bisect import bisect_right
 from collections import defaultdict
-from datetime import date, timedelta
 import math
 
 from ..jev.calibration import evaluate_jev
 from ..jev.candidates import CANDIDATE_QUESTION_BANK_VERSION, JudgeBudget, candidate_state, judge_state
+from ..market.corporate import adjustment_factor
 from ..market.queries import index_closes, restrictions_on, trading_dates
 from ..signals.regime import BENCHMARK_INDEX
 from ..signals.risk_plan import DEFAULT_RISK_PARAMS
 from ..signals.meta_model import MODEL_FEATURE_VERSION, LogisticModel, WalkForwardModel, feature_vector
-from ..signals.scan import evaluate_day, prepare_universe
+from ..signals.scan import _shift, evaluate_day, prepare_universe
 from ..signals.setups import SETUPS
 
 
@@ -73,7 +73,7 @@ def simulate_trade(series, signal_index: int, plan: dict, *, cost_bps: float) ->
                 close_leg(remaining, max(t2, reference), "T2", k)
             elif remaining > 0 and held >= plan["time_stop_sessions"]:
                 close_leg(remaining, c, "TIME_STOP", k)
-            elif remaining > 0 and t1_hit and k >= 1:
+            elif remaining > 0 and t1_hit:
                 current_stop = max(current_stop, min(series.low[k - 1], l))
         if remaining <= 1e-9:
             exit_reason, exit_index = legs[-1]["reason"], k
@@ -132,13 +132,9 @@ def _stats(trades: list[dict]) -> dict:
 EXIT_GRACE_DAYS = 30
 
 
-def _shift(day: str, days: int) -> str:
-    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
-
-
 def run_backtest(connection, start: str, end: str, *, setups=None, setup_params=None, risk_params=None,
-                 events=None, capital: float = 1_000_000, max_positions: int = 5, progress=None,
-                 jev_client=None, jev_cache=None, jev_max_calls: int | None = 2000) -> dict:
+                 events=None, capital: float = DEFAULT_RISK_PARAMS["capital"], max_positions: int = 5,
+                 progress=None, jev_client=None, jev_cache=None, jev_max_calls: int | None = 2000) -> dict:
     """Walk forward over [start, end]. Returns per-setup stats, trades and a portfolio equity curve.
 
     Setup statistics come from every signal simulated independently (the
@@ -171,10 +167,7 @@ def run_backtest(connection, start: str, end: str, *, setups=None, setup_params=
         daily_candidates[day] = (result["regime"]["label"], result["candidates"])
         for candidate in result["candidates"]:
             f = universe.features[candidate["symbol"]]
-            factor = 1.0
-            for action in getattr(f.series, "adjustments", []):
-                if action["ex_date"] > day:
-                    factor *= action["factor"]
+            factor = adjustment_factor(f.series, day)
             plan = dict(candidate["plan"])
             for key in ("entry", "stop", "t1", "t2", "round_trip_cost_per_share"):
                 if plan.get(key) is not None:

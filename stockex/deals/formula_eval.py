@@ -405,6 +405,7 @@ class Evaluator:
 
 
 def _irr(flows: list[float]) -> float:
+    # Deliberately separate from stockex.deals.lbo.irr: this evaluator is the independent check on the engine.
     def npv(rate):
         return sum(f / (1 + rate) ** t for t, f in enumerate(flows))
     low, high = -0.9999, 10.0

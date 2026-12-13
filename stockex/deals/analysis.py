@@ -3,30 +3,8 @@
 import random
 
 from .case import DealCaseError
-from .lbo import run_lbo, sources_and_uses
+from .lbo import run_lbo, solve, sources_and_uses
 from .valuation import dcf, precedent_transactions, quartile, trading_comps, wacc
-
-
-def solve(function, target: float, low: float, high: float, *, iterations: int = 200,
-          tolerance: float = 1e-9) -> float | None:
-    """Find x in [low, high] with function(x) = target for a monotonic function, or None if not bracketed."""
-    f_low, f_high = function(low) - target, function(high) - target
-    if f_low == 0:
-        return low
-    if f_high == 0:
-        return high
-    if f_low * f_high > 0:
-        return None
-    for _ in range(iterations):
-        mid = (low + high) / 2
-        f_mid = function(mid) - target
-        if abs(f_mid) < tolerance or high - low < tolerance:
-            return mid
-        if f_low * f_mid < 0:
-            high = mid
-        else:
-            low, f_low = mid, f_mid
-    return (low + high) / 2
 
 
 def price_for_multiple(case, multiple: float) -> float:
@@ -64,8 +42,12 @@ def scenario_table(case) -> dict:
                       "peak_net_leverage": max(cov["net_leverage"])}
     weighted = None
     if len(rows) > 1:
-        weighted = {"moic": sum(r["probability"] * r["moic"] for r in rows.values()),
-                    "irr": sum(r["probability"] * r["irr"] for r in rows.values()),
+        moic = sum(r["probability"] * r["moic"] for r in rows.values())
+        holding = case.transaction["holding_years"]
+        # The IRR of the expected cash flows (one cheque in, expected proceeds out), not an average of IRRs,
+        # which understates it because IRR is concave in proceeds.
+        weighted = {"moic": moic, "irr": moic ** (1 / holding) - 1 if moic > 0 else -1.0,
+                    "average_irr": sum(r["probability"] * r["irr"] for r in rows.values()),
                     "proceeds": sum(r["probability"] * r["sponsor_proceeds"] for r in rows.values())}
     return {"rows": rows, "probability_weighted": weighted}
 
@@ -84,7 +66,7 @@ def sensitivities(case) -> dict:
     def cell(fn, r, c):
         try:
             return fn(r, c)
-        except DealCaseError:   # infeasible corner, e.g. debt alone would fund the deal
+        except DealCaseError:   # infeasible corner: debt alone funds the deal, or growth reaches the WACC
             return None
 
     def grid(rows, cols, fn):
@@ -97,8 +79,11 @@ def sensitivities(case) -> dict:
                                                                   exit_multiple=x)["irr"])
     moic_entry_exit = grid(entry_axis, exit_axis, lambda m, x: lbo(price=price_for_multiple(case, m),
                                                                    exit_multiple=x)["moic"])
-    irr_leverage_exit = grid(leverage_axis, exit_axis, lambda lev, x: lbo(leverage_scale=lev / base_leverage,
-                                                                          exit_multiple=x)["irr"])
+    if base_leverage > 0:
+        irr_leverage_exit = grid(leverage_axis, exit_axis, lambda lev, x: lbo(leverage_scale=lev / base_leverage,
+                                                                              exit_multiple=x)["irr"])
+    else:   # an all-equity deal has no debt mix to scale
+        irr_leverage_exit = [[None] * len(exit_axis) for _ in leverage_axis]
     irr_growth_margin = grid(growth_axis, margin_axis, lambda g, m: lbo(growth_shift=g, margin_shift=m)["irr"])
     w = wacc(case)["wacc"]
     g = case.valuation["terminal_growth"]
@@ -130,8 +115,13 @@ def breakevens(case) -> dict:
         return solve(lambda m: run_lbo(case, exit_multiple=m)["returns"][metric], target, 0.5, 60.0)
 
     unaffected = case.market["unaffected_price"]
-    # Below this price the debt alone would fund the deal; keep at least a 10% equity cheque.
-    floor = solve(lambda p: sources_and_uses(case, price=p, validate=False)["equity_contribution"], 0.10, 0.01, 10 * unaffected)
+
+    def sponsor_share_of_capital(price):
+        su = sources_and_uses(case, price=price, validate=False)
+        return su["sponsor_equity"] / (su["total_equity"] + su["new_debt"])
+
+    # Below this price debt and rollover alone would fund the deal; keep the sponsor cheque at 10% or more.
+    floor = solve(sponsor_share_of_capital, 0.10, 0.01, 10 * unaffected)
     floor = max(floor or 0.0, 0.2 * unaffected)
 
     def price_for(scenario, metric, target):
@@ -148,6 +138,21 @@ def breakevens(case) -> dict:
     preservation_price = price_for(downside, "moic", 1.0)
     candidates = [p for p in (hurdle_price, preservation_price) if p is not None]
     max_bid = min(candidates) if candidates else None
+
+    # Debt capacity: the most total leverage (tranche mix held) each case carries without breaching a covenant.
+    base_leverage = base["sources_uses"]["leverage"]
+
+    def breaches_at(scenario, leverage):
+        try:
+            return run_lbo(case, scenario, leverage_scale=leverage / base_leverage)["covenants"]["first_breach"] is not None
+        except DealCaseError:
+            return True
+
+    capacity = {}
+    if base_leverage > 0:
+        for scenario in dict.fromkeys(("base", downside)):
+            first_bad = _smallest_true(lambda lev: breaches_at(scenario, lev), 0.0, 10.0)
+            capacity[scenario] = 10.0 if first_bad is None else first_bad
     return {
         "holding_years": holding,
         "exit_multiple_for_1x": exit_for("moic", 1.0),
@@ -163,6 +168,8 @@ def breakevens(case) -> dict:
         "max_bid": max_bid,
         "max_bid_binding_constraint": None if max_bid is None else (
             "base-case hurdle IRR" if max_bid == hurdle_price else f"{downside}-case capital preservation (1.0x)"),
+        "debt_capacity": capacity,
+        "leverage": base_leverage,
         "offer_price": base["sources_uses"]["offer_price"],
         "headroom_to_max_bid": None if max_bid is None else max_bid / base["sources_uses"]["offer_price"] - 1,
     }

@@ -178,9 +178,46 @@ class WorkbookTests(unittest.TestCase):
         failures = []
         for (sheet, row, col), expected in self.expect.items():
             got = book.sheets[sheet].get((row, col), (None, None))[0]
+            if isinstance(expected, str):
+                if got != expected:
+                    failures.append((sheet, row, col, expected, got))
+                continue
             if not isinstance(got, float) or abs(got - expected) > 1e-6 * max(1.0, abs(expected)):
                 failures.append((sheet, row, col, expected, got))
         self.assertEqual(failures[:5], [])
+
+
+
+class WorkbookEdgeCaseTests(unittest.TestCase):
+    def test_all_pik_structure_without_cash_interest_builds_and_verifies(self):
+        raw = modified(textbook_raw(), debt__0__cash_rate=0.0, debt__0__pik_rate=0.12, revolver__commitment=0.0)
+        case = load_case(raw)
+        workbook, expect = build_workbook(case, analyze(case))
+        self.assertIn("n/a", expect.values())
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "pik.xlsx"
+            workbook.save(path)
+            report = verify_workbook(path, expect)
+        self.assertTrue(report["ok"], report["failures"])
+
+    def test_native_charts_are_packaged_and_point_at_the_football_sheet(self):
+        case = load_case(modified(demo_raw(), monte_carlo__paths=10))
+        workbook, _ = build_workbook(case, analyze(case))
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "charts.xlsx"
+            workbook.save(path)
+            with zipfile.ZipFile(path) as archive:
+                names = archive.namelist()
+                charts = [n for n in names if n.startswith("xl/charts/")]
+                self.assertEqual(len(charts), 2)
+                for name in charts:
+                    text = archive.read(name).decode()
+                    xml.dom.minidom.parseString(text)
+                    self.assertIn("<c:f>Football!$", text)
+                self.assertIn("/xl/charts/chart1.xml", archive.read("[Content_Types].xml").decode())
+                sheet = SHEETS.index("Football") + 1
+                self.assertIn('<drawing r:id="rId1"/>', archive.read(f"xl/worksheets/sheet{sheet}.xml").decode())
+                self.assertIn(f"xl/worksheets/_rels/sheet{sheet}.xml.rels", names)
 
 
 if __name__ == "__main__":

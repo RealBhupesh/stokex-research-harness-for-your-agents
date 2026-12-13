@@ -293,6 +293,9 @@ def _run(args: argparse.Namespace) -> object:
                         "journal-update", "journal-report"}:
         return _run_market(args)
 
+    if not args.database.exists():
+        # Read-only commands must not create and migrate an empty store at a typo.
+        raise ValueError(f"Evidence database does not exist: {args.database}")
     with PointInTimeStore.open(args.database) as store:
         if args.command == "as-of":
             return store.observation_as_of(args.security_id, args.field, args.cutoff)
@@ -409,7 +412,12 @@ def main(argv: list[str] | None = None) -> int:
         print(_json_output(_error_payload(error.code, error.message, path=error.path)), file=sys.stderr)
     except ValueError as error:
         message = str(error)
-        code = "DATABASE_NOT_SQLITE" if message.startswith("Existing database is not a SQLite file:") else "ARGUMENT_INVALID"
+        if message.startswith("Existing database is not a SQLite file:"):
+            code = "DATABASE_NOT_SQLITE"
+        elif message.startswith("Evidence database does not exist:"):
+            code = "DATABASE_NOT_FOUND"
+        else:
+            code = "ARGUMENT_INVALID"
         print(_json_output(_error_payload(code, message)), file=sys.stderr)
     except sqlite3.Error as error:
         print(_json_output(_error_payload("SQLITE_ERROR", str(error))), file=sys.stderr)

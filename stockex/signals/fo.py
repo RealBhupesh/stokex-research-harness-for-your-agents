@@ -24,7 +24,9 @@ def fo_features(dates: list, futures_by_date: dict | None) -> dict:
 
     ``futures_by_date`` is one symbol's entry from
     ``stockex.market.queries.futures_history``. Missing F&O data yields
-    ``None`` values and an ``in_fo`` flag of ``False``.
+    ``None`` values and an ``in_fo`` flag of ``False``. OI changes and the
+    futures return compare the same contracts on both dates, so an expiry or
+    roll is not read as unwinding or a price move.
     """
     n = len(dates)
     columns = {name: [None] * n for name in (
@@ -47,12 +49,15 @@ def fo_features(dates: list, futures_by_date: dict | None) -> dict:
         for lag, name in ((1, "oi_chg1"), (5, "oi_chg5")):
             if i >= lag:
                 previous = futures_by_date.get(dates[i - lag])
-                if previous and previous["total_oi"]:
-                    columns[name][i] = row["total_oi"] / previous["total_oi"] - 1
+                common = set(row["contracts"]) & set(previous["contracts"]) if previous else set()
+                before = sum(previous["contracts"][expiry]["oi"] for expiry in common)
+                if before:
+                    columns[name][i] = sum(row["contracts"][expiry]["oi"] for expiry in common) / before - 1
         if i >= 1:
             previous = futures_by_date.get(dates[i - 1])
-            if previous and previous["near_price"] and row["near_price"]:
-                columns["fut_ret1"][i] = row["near_price"] / previous["near_price"] - 1
+            before = previous["contracts"].get(row["near_expiry"]) if previous else None
+            if before and before["price"] and row["near_price"]:
+                columns["fut_ret1"][i] = row["near_price"] / before["price"] - 1
         columns["quadrant"][i] = oi_quadrant(columns["fut_ret1"][i], columns["oi_chg1"][i])
     return columns
 

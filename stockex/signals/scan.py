@@ -63,15 +63,10 @@ def prepare_universe(connection, as_of: str, *, start: str | None = None, lookba
     sectors_by_day = sector_maps_by_day(connection, days)
     _add_sector_strength(features, sectors, sectors_by_day)
     catalysts = _announcement_catalysts(connection, features, load_from, as_of, known_at=known_at)
-    merged_events: dict = {}
-    for symbol, by_day in catalysts.items():
-        merged_events[symbol] = {day: item["type"] for day, item in by_day.items()}
-    for symbol, by_day in (events or {}).items():
-        merged_events.setdefault(symbol, {}).update(by_day)  # user-supplied events win
     if features and not sectors:
         notes.append("No index constituent list imported: sector strength and sector caps are unavailable")
     return Universe(
-        features=features, fo=fo, deals=deals, events=merged_events,
+        features=features, fo=fo, deals=deals, events=dict(events or {}),
         trend=benchmark_trend(benchmark) if benchmark else {},
         vix=vix_state(vix) if vix else {}, notes=notes, sectors=sectors, catalysts=catalysts,
         sectors_by_day=sectors_by_day,
@@ -216,7 +211,8 @@ def evaluate_day(universe: Universe, day: str, *, setups=None, setup_params=None
         fo = universe.fo.get(symbol)
         context = SetupContext(
             fo=fo, deals=universe.deals.get(symbol, []),
-            events=universe.events.get(symbol, {}), regime=regime["label"], params=setup_params or {},
+            events=universe.events.get(symbol, {}), catalysts=universe.catalysts.get(symbol, {}),
+            regime=regime["label"], params=setup_params or {},
         )
         signals = evaluate_setups(f, i, context, setups)
         if not signals:

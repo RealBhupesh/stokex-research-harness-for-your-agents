@@ -294,6 +294,16 @@ class PointInTimeStore:
                 "securities", "security_id", record.security_id, "SECURITY_MISSING", "record.security_id"
             )
             self._assert_exists("sources", "source_id", record.source_id, "SOURCE_MISSING", "record.source_id")
+            if record.revision_of is None:
+                source = self.connection.execute(
+                    "SELECT available_at FROM sources WHERE source_id = ?", (record.source_id,)
+                ).fetchone()
+                if source["available_at"] is not None and record.available_at < source["available_at"]:
+                    raise StoreValidationError(
+                        "OBSERVATION_PRECEDES_SOURCE",
+                        "record.available_at",
+                        "Observation cannot be available before its source",
+                    )
         elif isinstance(record, (UniverseMembershipRecord, CorporateActionRecord)):
             self._assert_exists(
                 "securities", "security_id", record.security_id, "SECURITY_MISSING", "record.security_id"
@@ -357,11 +367,11 @@ class PointInTimeStore:
                 "record.valid_from",
                 "Revision validity start is required to close its parent",
             )
-        if parent["valid_from"] is not None and record.valid_from < parent["valid_from"]:
+        if parent["valid_from"] is not None and record.valid_from <= parent["valid_from"]:
             raise StoreValidationError(
                 "REVISION_INTERVAL_INVALID",
                 "record.valid_from",
-                "Revision validity start would create a negative parent interval",
+                "Revision validity start would create an empty or negative parent interval",
             )
         source = self.connection.execute(
             "SELECT available_at FROM sources WHERE source_id = ?", (record.source_id,)
@@ -422,11 +432,11 @@ class PointInTimeStore:
             FROM observations AS o
             JOIN sources AS s ON s.source_id = o.source_id
             WHERE o.security_id = ? AND o.field = ?
-              AND o.available_at <= ? AND o.valid_from <= ?
+              AND o.available_at <= ? AND COALESCE(o.valid_from, o.available_at) <= ?
               AND (o.valid_to IS NULL OR ? < o.valid_to)
-              AND o.quality_status != 'QUARANTINED'
+              AND (o.quality_status IS NULL OR o.quality_status != 'QUARANTINED')
               AND s.available_at IS NOT NULL AND s.available_at <= ?
-            ORDER BY o.valid_from DESC, o.revision_number DESC, o.observation_id ASC
+            ORDER BY COALESCE(o.valid_from, o.available_at) DESC, o.revision_number DESC, o.observation_id ASC
             LIMIT 1
             """,
             (
@@ -531,8 +541,15 @@ class PointInTimeStore:
         if requested_fields is None:
             requested_fields = [
                 row["field"] for row in self.connection.execute(
-                    "SELECT DISTINCT field FROM observations WHERE security_id = ? ORDER BY field ASC",
-                    (security_id,),
+                    """
+                    SELECT DISTINCT o.field
+                    FROM observations AS o
+                    JOIN sources AS s ON s.source_id = o.source_id
+                    WHERE o.security_id = ? AND o.available_at <= ?
+                      AND s.available_at IS NOT NULL AND s.available_at <= ?
+                    ORDER BY o.field ASC
+                    """,
+                    (security_id, normalized_cutoff, normalized_cutoff),
                 )
             ]
 
@@ -729,11 +746,12 @@ class PointInTimeStore:
             FROM observations AS o
             JOIN sources AS s ON s.source_id = o.source_id
             WHERE o.security_id = ? AND o.field IN ({placeholders})
-              AND o.available_at <= ? AND o.valid_from <= ?
+              AND o.available_at <= ? AND COALESCE(o.valid_from, o.available_at) <= ?
               AND (o.valid_to IS NULL OR ? < o.valid_to)
-              AND o.quality_status != 'QUARANTINED'
+              AND (o.quality_status IS NULL OR o.quality_status != 'QUARANTINED')
               AND s.available_at IS NOT NULL AND s.available_at <= ?
-            ORDER BY o.field ASC, o.valid_from DESC, o.revision_number DESC, o.observation_id ASC
+            ORDER BY o.field ASC, COALESCE(o.valid_from, o.available_at) DESC, o.revision_number DESC,
+                o.observation_id ASC
             """,
             (security_id, *fields, cutoff, cutoff, cutoff, cutoff),
         ).fetchall()
@@ -755,11 +773,12 @@ class PointInTimeStore:
             FROM observations AS o
             JOIN sources AS s ON s.source_id = o.source_id
             WHERE o.security_id = ? AND o.field IN ({placeholders})
-              AND o.available_at <= ? AND o.valid_from <= ?
+              AND o.available_at <= ? AND COALESCE(o.valid_from, o.available_at) <= ?
               AND (o.valid_to IS NULL OR ? < o.valid_to)
-              AND o.quality_status != 'QUARANTINED'
+              AND (o.quality_status IS NULL OR o.quality_status != 'QUARANTINED')
               AND s.available_at IS NOT NULL AND s.available_at <= ?
-            ORDER BY o.field ASC, o.valid_from ASC, o.available_at ASC, o.observation_id ASC
+            ORDER BY o.field ASC, COALESCE(o.valid_from, o.available_at) ASC, o.available_at ASC,
+                o.observation_id ASC
             """,
             (security_id, *fields, cutoff, cutoff, cutoff, cutoff),
         ).fetchall()
@@ -816,7 +835,7 @@ class PointInTimeStore:
             SELECT COUNT(*) FROM observations AS o
             JOIN sources AS s ON s.source_id = o.source_id
             WHERE o.security_id = ? AND o.field IN ({placeholders})
-              AND o.available_at <= ? AND o.valid_from <= ?
+              AND o.available_at <= ? AND COALESCE(o.valid_from, o.available_at) <= ?
               AND (o.valid_to IS NULL OR ? < o.valid_to)
               AND o.quality_status = 'QUARANTINED'
               AND s.available_at IS NOT NULL AND s.available_at <= ?
@@ -851,7 +870,7 @@ class PointInTimeStore:
         rows = self.connection.execute(
             """
             SELECT * FROM observations
-            WHERE quality_status != 'QUARANTINED' AND valid_to IS NULL
+            WHERE (quality_status IS NULL OR quality_status != 'QUARANTINED') AND valid_to IS NULL
             ORDER BY security_id ASC, field ASC, valid_from ASC, available_at ASC, observation_id ASC
             """
         ).fetchall()

@@ -247,17 +247,16 @@ class ObservationQueryTests(unittest.TestCase):
             ("NUMBER", 12.5, 12.5, 12.5, None),
             ("TEXT", "reported", "reported", None, "reported"),
             ("BOOLEAN", True, True, None, "true"),
-            (
-                "DATE", "2026-05-15T18:04:21+05:30", "2026-05-15T12:34:21Z",
-                None, "2026-05-15T12:34:21Z",
-            ),
+            # A DATE keeps the calendar date as written (an IST date never slips to the previous UTC day).
+            ("DATE", "2026-05-15T00:30:00+05:30", "2026-05-15", None, "2026-05-15"),
+            ("DATE", "2026-05-14", "2026-05-14", None, "2026-05-14"),
             ("JSON", {"z": [2], "a": 1}, {"a": 1, "z": [2]}, None, '{"a":1,"z":[2]}'),
         )
-        for value_type, submitted, expected_value, expected_number, expected_text in cases:
-            with self.subTest(value_type=value_type):
-                field = f"financial.{value_type.lower()}"
+        for index, (value_type, submitted, expected_value, expected_number, expected_text) in enumerate(cases):
+            with self.subTest(value_type=value_type, submitted=submitted):
+                field = f"financial.{value_type.lower()}{index}"
                 self.ingest_observation(
-                    f"obs_{value_type.lower()}", submitted, "2026-05-15T12:30:00Z",
+                    f"obs_{value_type.lower()}{index}", submitted, "2026-05-15T12:30:00Z",
                     revision_of=None, revision_number=0, value_type=value_type, field=field,
                 )
                 selected = self.store.observation_as_of(
@@ -523,9 +522,19 @@ class EvidencePacketTests(StoreFixture):
                 "available_at": "2026-06-02T00:00:00Z",
             },
         }))
-        self.ingest_observation(
-            "obs_future_source", "financial.revenue", 100.0, "2026-05-20T00:00:00Z",
-            source_id="src_future",
+        # An observation cannot be available before its own source: rejected at ingest...
+        with self.assertRaises(StoreValidationError) as caught:
+            self.ingest_observation(
+                "obs_future_source", "financial.revenue", 100.0, "2026-05-20T00:00:00Z",
+                source_id="src_future",
+            )
+        self.assertEqual(caught.exception.code, "OBSERVATION_PRECEDES_SOURCE")
+        # ...and a row stored that way before the check existed is still hidden at the cutoff.
+        self.store.connection.execute(
+            "INSERT INTO observations (observation_id, security_id, field, value_type, value_number, unit, source_id, "
+            "available_at, valid_from, revision_number, quality_status, metadata_json, canonical_json) "
+            "VALUES ('obs_future_source', 'INE000A01001', 'financial.revenue', 'NUMBER', 100.0, 'INR_CRORE', "
+            "'src_future', '2026-05-20T00:00:00Z', '2026-05-20T00:00:00Z', 0, 'VERIFIED', '{}', '{}')"
         )
         self.store.ingest(validate_envelope({
             "schema_version": 1,
@@ -545,7 +554,15 @@ class EvidencePacketTests(StoreFixture):
         self.assertEqual(packet["observations"], [])
         self.assertEqual(packet["corporate_actions"], [])
         self.assertEqual(packet["sources"], [])
-        self.assertEqual(packet["gaps"], ["financial.revenue"])
+        # The field was not knowable at the cutoff, so it is not even listed as a gap.
+        self.assertEqual(packet["gaps"], [])
+
+    def test_unrequested_fields_known_only_after_the_cutoff_are_not_listed(self):
+        self.ingest_observation("obs_now", "financial.revenue", 100.0, "2026-05-20T00:00:00Z")
+        self.ingest_observation("obs_later", "financial.future_only", 1.0, "2030-01-01T00:00:00Z")
+        packet = self.store.evidence_packet("INE000A01001", "2026-06-01T00:00:00Z")
+        self.assertEqual(packet["gaps"], [])
+        self.assertEqual([row["field"] for row in packet["observations"]], ["financial.revenue"])
 
     def test_generated_at_uses_injected_clock_without_mutating_store(self):
         packet = self.store.evidence_packet("INE000A01001", "2026-06-01T00:00:00Z")

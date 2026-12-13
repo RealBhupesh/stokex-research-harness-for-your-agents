@@ -9,7 +9,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import market_fixtures as fx
 from stockex.market.corporate import classify_announcement, parse_purpose
 from stockex.market.importers import import_market_file
-from stockex.market.queries import announcements_between, coverage, load_history, sector_map
+from stockex.market.queries import announcements_between, coverage, load_history, restrictions_on, sector_map
 from stockex.market.schema import open_market_db
 from stockex.signals.indicators import compute_features
 
@@ -48,9 +48,9 @@ class AdjustmentTests(unittest.TestCase):
         self.db.close()
         self.directory.cleanup()
 
-    def import_split_history(self, *, adjusted_prev_close=True):
+    def import_split_history(self, *, adjusted_prev_close=True, days=None):
         price, previous = 1000.0, 1000.0
-        for index, day in enumerate(self.days):
+        for index, day in enumerate(days or self.days):
             if day == self.ex:
                 price /= 5  # 1:5 split
                 published_prev = previous / 5 if adjusted_prev_close else previous
@@ -84,6 +84,30 @@ class AdjustmentTests(unittest.TestCase):
         series = load_history(self.db, "ABC", self.days[-1].isoformat())
         self.assertEqual([(a["kind"], a["source"]) for a in series.adjustments], [("INFERRED", "PREV_CLOSE")])
         self.assertAlmostEqual(series.adjustments[0]["factor"], 0.2, places=3)
+
+    def test_split_after_an_exchange_holiday_is_still_inferred(self):
+        # The weekday before the ex-date is a market holiday: no bars for anyone, so it is not a missed session.
+        days = [day for day in self.days if day != self.days[39]]
+        self.import_split_history(adjusted_prev_close=True, days=days)
+        series = load_history(self.db, "ABC", days[-1].isoformat())
+        self.assertEqual([a["source"] for a in series.adjustments], ["PREV_CLOSE"])
+        self.assertAlmostEqual(series.adjustments[0]["factor"], 0.2, places=3)
+
+    def test_corporate_actions_without_an_override_apply_from_their_ex_date(self):
+        self.import_split_history(adjusted_prev_close=False)
+        file = self.root / "corp_actions.csv"
+        fx.write_corp_actions(file, [("ABC", "Bonus 4:1", self.ex)])
+        import_market_file(self.db, file)   # no --available-at: available from the ex-date's close
+        series = load_history(self.db, "ABC", self.days[-1].isoformat())
+        self.assertEqual([a["source"] for a in series.adjustments], ["CORPORATE_ACTIONS"])
+        self.assertEqual(load_history(self.db, "ABC", self.days[39].isoformat()).adjustments, [])
+
+    def test_ban_list_without_an_override_is_visible_on_its_trade_date(self):
+        file = self.root / "fo_secban_02012026.csv"
+        fx.write_ban(file, fx.date(2026, 1, 2), ["ABC"])
+        import_market_file(self.db, file)
+        self.assertIn("ABC", restrictions_on(self.db, "2026-01-02"))
+        self.assertEqual(restrictions_on(self.db, "2026-01-01"), {})
 
     def test_adjustment_is_point_in_time(self):
         self.import_split_history(adjusted_prev_close=True)

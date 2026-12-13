@@ -1,5 +1,5 @@
 {
-  "version": "5.4.0.dev1",
+  "version": "5.5.0.dev1",
   "created": "2026-09-13",
   "entrypoint": "SKILL.md",
   "specialist_skills": [
@@ -25,9 +25,11 @@
     "QUICKSTART.md",
     "README.md",
     "SKILL.md",
+    "assets/deal-engine-preview.png",
     "assets/stockex-hero.jpg",
     "docs/agent-research.md",
     "docs/production-operations.md",
+    "docs/project-overview.md",
     "docs/superpowers/plans/2026-09-13-stockex-v3-implementation.md",
     "docs/superpowers/plans/2026-09-15-point-in-time-data-foundation.md",
     "docs/superpowers/specs/2026-09-13-institutional-equity-research-os-design.md",
@@ -120,6 +122,7 @@
     "stockex/deals/__init__.py",
     "stockex/deals/analysis.py",
     "stockex/deals/case.py",
+    "stockex/deals/charts.py",
     "stockex/deals/formula_eval.py",
     "stockex/deals/lbo.py",
     "stockex/deals/memo.py",

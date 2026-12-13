@@ -18,19 +18,20 @@ The committed example output is in [examples/deals/project-saffron/](../examples
 | Three statements | Income statement, balance sheet and cash flow, projected from drivers: growth, gross margin, opex %, D&A %, capex % and working-capital days. The balance sheet must balance in every year, and cash must tie to the cash flow statement. |
 | Transaction | Offer price from the premium to the unaffected price. Entry EV, sources and uses (sponsor equity is the plug), promoter rollover, transaction fees, and financing fees capitalised and amortised. Pro forma balance sheet with goodwill. |
 | Debt | OpCo amortising term loan, HoldCo NCDs with cash and PIK coupons, and a revolver that funds shortfalls below minimum cash. The cash sweep pays down tranches in priority order after the revolver is repaid. Interest accrues on opening balances, so there is no circular reference. |
-| Tax | 25.17% (s.115BAA). The interest-limitation cap (30% of tax EBITDA) applies to caught debt, with carry-forward of disallowed interest, and tax losses carry forward. |
+| Tax | 25.17% (s.115BAA). India has no tax consolidation, so each tranche can set `deductible_from_year` (for HoldCo debt, the year after the HoldCo–OpCo merger); interest before then is treated as lost. The interest-limitation cap (30% of tax EBITDA) applies to deductible interest on caught debt, with carry-forward of disallowed interest, and tax losses carry forward. |
 | Returns | Exit at a multiple in any year, exit costs and a management incentive pool. Sponsor IRR and MOIC, plus returns by exit year. Value-creation bridge (EBITDA growth, multiple change, debt paydown, fees) that reconciles exactly to the equity gain. |
-| Covenants | Maximum net leverage by year, minimum interest cover and minimum DSCR. Each year shows headroom and the EBITDA cushion (how much EBITDA can fall before the tightest test breaks); the first breach and its year are reported. |
+| Covenants | Maximum net leverage by year, minimum interest cover and minimum DSCR, where DSCR is (EBITDA − capex − cash tax − working-capital build) ÷ (cash interest + scheduled repayment). Each year shows headroom and a one-year EBITDA cushion (how much of that year's EBITDA can fall, everything else held, before the tightest test breaks); the first breach and its year are reported. A test with nothing to measure (no cash interest, no debt service) shows `n/a`. |
 | WACC | CAPM in INR: G-sec risk-free rate, peer betas unlevered and relevered with the Hamada formula, size premium, after-tax cost of debt and target weights. |
-| DCF | Unlevered FCFF, mid-year convention, Gordon and exit-multiple terminal values. Cross-checks: the exit multiple implied by Gordon and the growth implied by the exit multiple. EV to equity bridge. |
+| DCF | Unlevered FCFF, mid-year convention, Gordon and exit-multiple terminal values. The terminal-year FCFF is normalised so working capital grows at the terminal rate. Cross-checks: the exit multiple implied by Gordon and the growth implied by the exit multiple. EV to equity bridge. |
 | Comps | Trading comparables (EV/Revenue, EV/EBITDA, P/E on NTM; Excel-consistent quartiles) and precedent transactions (LTM multiples and premiums). Both give implied price ranges. |
-| Analysis | Scenarios (base, upside, downside) with probabilities, and five sensitivity grids. Seeded Monte Carlo over growth, margin and exit multiple. Breakeven solvers and the football field. |
+| Analysis | Scenarios (base, upside, downside) with probabilities; the probability-weighted IRR is the IRR of the expected proceeds (the average of the case IRRs is shown too, and is lower). Five sensitivity grids, where an infeasible corner shows `n/a`. Seeded Monte Carlo over growth, margin and exit multiple. Breakeven solvers, debt capacity and the football field. |
 
 ## Downside-first questions the model answers
 
 - What exit multiple returns 1.0x, 2.0x and the hurdle IRR?
 - How far can EBITDA fall, every year, before the first covenant breach, before cash runs out, and before the sponsor loses money?
 - What price earns the hurdle IRR in the base case, and what price still returns 1.0x in the downside case? The **maximum bid** is the lower of the two.
+- **Debt capacity:** how much total leverage (tranche mix held) can the base and downside cases carry before any covenant breaks? The two EBITDA-shortfall measures differ on purpose: the breakeven re-runs the whole plan with EBITDA cut every year (so tax falls too), while the covenant table's cushion is a one-year, everything-else-held figure.
 
 ## The recommendation rule
 
@@ -50,7 +51,8 @@ The memo's decision follows stated rules:
 - Blue cells on yellow are inputs. Black cells are formulas. Green cells link to another sheet.
 - On every time-series sheet, the same column is the same fiscal year.
 - The **case selector** on Inputs (1 Base, 2 Upside, 3 Downside) switches every driver row and the exit multiple through `CHOOSE`. The growth shift, margin shift, EBITDA haircut, offer premium and leverage scale inputs also flow through live.
-- Sensitivity and Football sheets hold engine values. Excel data tables cannot be authored reliably without Excel, so these sheets are labelled as static.
+- The Sensitivity sheet and the football-field ranges hold engine values: Excel data tables cannot be authored reliably without Excel, so they are labelled as static.
+- The Football sheet carries two native Excel charts, a football field (floating bars) and a value-creation waterfall. The waterfall's data links live to Returns, so both redraw when the model recalculates.
 - The Checks sheet must read `ALL CHECKS PASS`. The cover shows it too.
 
 ### How the workbook is proven

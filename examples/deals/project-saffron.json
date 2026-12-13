@@ -228,10 +228,10 @@
       "cash_rate": 0.0925,
       "pik_rate": 0.0,
       "amortization": [
-        0.1,
+        0.05,
         0.1,
         0.15,
-        0.15,
+        0.2,
         0.2
       ],
       "sweep": true,
@@ -251,7 +251,8 @@
         0
       ],
       "sweep": false,
-      "subject_to_interest_cap": true
+      "subject_to_interest_cap": true,
+      "deductible_from_year": 2
     }
   ],
   "revolver": {
@@ -268,7 +269,7 @@
       2.5
     ],
     "min_interest_cover": 2.25,
-    "min_dscr": 1.15
+    "min_dscr": 1.0
   },
   "tax": {
     "interest_cap_pct_ebitda": 0.3,

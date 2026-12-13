@@ -10,6 +10,7 @@ from datetime import datetime, timezone, timedelta
 import json
 
 from ..jev.calibration import evaluate_jev
+from ..market.corporate import adjustment_factor
 from ..market.queries import load_history
 from .engine import _stats, simulate_trade
 
@@ -47,17 +48,9 @@ def record_scan(connection, report: dict) -> int:
     return written
 
 
-def _adjustment_factor(series, reference_date: str) -> float:
-    factor = 1.0
-    for event in getattr(series, "adjustments", []):
-        if event["ex_date"] > reference_date:
-            factor *= event["factor"]
-    return factor
-
-
 def _rescaled_plan(plan: dict, series, scan_date: str) -> dict:
     """Bring frozen plan prices onto the simulator's adjusted replay scale."""
-    factor = _adjustment_factor(series, scan_date)
+    factor = adjustment_factor(series, scan_date)
     if factor == 1.0:
         return plan
     scaled = dict(plan)
@@ -74,7 +67,7 @@ def _normalise_outcome_prices(outcome: dict, series, scan_date: str, as_of: str)
     date. No share conversion is inferred from an adjustment factor: vendor
     discontinuity adjustments need not establish a legally changed share count.
     """
-    factor = _adjustment_factor(series, scan_date)
+    factor = adjustment_factor(series, scan_date)
     fields = ("fill", "initial_stop", "round_trip_cost_per_share")
     replay = {key: outcome[key] for key in fields if key in outcome}
     replay["legs"] = [dict(leg) for leg in outcome["legs"]]
@@ -86,8 +79,8 @@ def _normalise_outcome_prices(outcome: dict, series, scan_date: str, as_of: str)
     result["legs"] = [{**leg, "price": round(leg["price"] / factor, 4)}
                       for leg in outcome["legs"]]
     native = {"price_units": "EXECUTION_SESSION_NATIVE",
-              "fill": round(outcome["fill"] / _adjustment_factor(series, outcome["entry_date"]), 4),
-              "legs": [{**leg, "price": round(leg["price"] / _adjustment_factor(series, leg["date"]), 4)}
+              "fill": round(outcome["fill"] / adjustment_factor(series, outcome["entry_date"]), 4),
+              "legs": [{**leg, "price": round(leg["price"] / adjustment_factor(series, leg["date"]), 4)}
                        for leg in outcome["legs"]]}
     return {**result, "price_units": "SIGNAL_SESSION", "price_reference_date": scan_date,
             "replay_adjustment_factor": factor, "replay_prices": replay,

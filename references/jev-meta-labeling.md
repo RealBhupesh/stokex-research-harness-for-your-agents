@@ -2,7 +2,7 @@
 
 The scanner's setups decide *what* could be traded. Jev, TypeSafe AI's calibrated decision model, decides whether *this instance* is worth taking. This is meta-labeling: a second model filters and ranks a primary signal instead of replacing it. Jev earns influence the same way a setup does. It must be measured out of sample first. Until then it is shown and has no effect.
 
-## What Jev is asked (question bank v1)
+## What Jev is asked (question bank v2)
 
 | Question | Type | Use |
 | --- | --- | --- |
