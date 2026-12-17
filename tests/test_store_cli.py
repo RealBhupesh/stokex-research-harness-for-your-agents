@@ -3,6 +3,7 @@ import io
 import json
 import pathlib
 import os
+import sqlite3
 import tempfile
 import unittest
 from unittest import mock
@@ -235,6 +236,56 @@ class CliTests(unittest.TestCase):
         self.call(["ingest", str(self.database), str(self.source)])
         code, payload, error = self.call(["packet", str(self.database), "SEC_EXAMPLE", "--cutoff", "2026-06-01T00:00:00Z"])
         self.assertEqual((code, payload["security_id"], error), (0, "SEC_EXAMPLE", None))
+
+    def test_packet_loads_only_selected_and_competing_rows_with_provenance(self):
+        records = synthetic_envelopes()
+        template = records[4]["record"]
+        records.append(envelope("source", {"source_id": "source_other", "publisher": "Second source",
+                                           "available_at": "2020-01-01T00:00:00Z"}))
+
+        def observation(**changes):
+            records.append(envelope("observation", {**template, **changes}))
+
+        for i in range(40):
+            stamp = f"2026-04-01T00:00:{i:02d}Z"
+            observation(observation_id=f"obsolete_{i:02d}", available_at=stamp, valid_from=stamp)
+        observation(observation_id="zz_competing", value_number=101.0, source_id="source_other",
+                    available_at="2026-05-02T00:00:00Z")
+        observation(observation_id="profit", field="financial.profit")
+        observation(observation_id="quarantined", quality_status="QUARANTINED",
+                    available_at="2026-05-03T00:00:00Z", valid_from="2026-05-03T00:00:00Z")
+        write_jsonl(self.source, records)
+        self.assertEqual(self.call(["ingest", str(self.database), str(self.source)])[0], 0)
+
+        loaded = []
+        real_open = PointInTimeStore.open
+
+        def counted_open(path):
+            store = real_open(path)
+
+            def row_factory(cursor, values):
+                row = sqlite3.Row(cursor, values)
+                keys = row.keys()
+                if "observation_id" in keys and "canonical_json" in keys:
+                    loaded.append(row["observation_id"])
+                return row
+
+            store.connection.row_factory = row_factory
+            return store
+
+        with mock.patch.object(PointInTimeStore, "open", side_effect=counted_open):
+            code, packet, error = self.call(["packet", str(self.database), "SEC_EXAMPLE",
+                                             "--cutoff", "2026-06-01T00:00:00Z",
+                                             "--fields", "financial.revenue", "financial.profit", "missing"])
+        self.assertEqual((code, error), (0, None))
+        self.assertEqual([row["observation_id"] for row in packet["observations"]],
+                         ["profit", "observation_example"])
+        self.assertEqual([row["observation_id"] for row in packet["conflicts"][0]["observations"]],
+                         ["observation_example", "zz_competing"])
+        self.assertEqual([row["source_id"] for row in packet["sources"]], ["source_example", "source_other"])
+        self.assertEqual(packet["gaps"], ["missing"])
+        self.assertEqual(packet["integrity"]["quarantined_records_excluded"], 1)
+        self.assertCountEqual(loaded, ["profit", "observation_example", "zz_competing"])
 
     def test_integrity_outputs_valid_report(self):
         self.assertEqual(self.call(["init", str(self.database)])[0], 0)
