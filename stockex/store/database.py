@@ -599,9 +599,14 @@ class PointInTimeStore:
         self._ensure_open()
         if self.connection.in_transaction:
             return self._integrity_at_snapshot()
-        # A concurrent import must not change counts after the conflict scan.
-        with self.transaction():
+        # Pin one read snapshot. On Python 3.12+ when Connection.autocommit
+        # is True, Connection.commit() and rollback() ignore an explicit BEGIN.
+        self.connection.execute("BEGIN")
+        try:
             return self._integrity_at_snapshot()
+        finally:
+            if self.connection.in_transaction:
+                self.connection.execute("ROLLBACK")
 
     def _integrity_at_snapshot(self) -> dict:
         errors: list[dict] = []

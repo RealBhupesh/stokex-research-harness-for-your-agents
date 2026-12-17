@@ -1,4 +1,5 @@
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -691,6 +692,51 @@ class EvidencePacketTests(StoreFixture):
 
         self.assertTrue(self.store.integrity_report()["valid"])
         self.assertFalse(connection.in_transaction)
+        self.assertEqual(connection.total_changes, before)
+
+    @unittest.skipUnless(hasattr(sqlite3.Connection, "autocommit"), "Requires SQLite autocommit control")
+    def test_integrity_releases_its_read_snapshot_with_autocommit_true(self):
+        connection = self.store.connection
+        connection.autocommit = True
+        connection.execute("PRAGMA query_only = ON")
+        before = connection.total_changes
+        statements = []
+        connection.set_trace_callback(statements.append)
+        try:
+            self.assertTrue(self.store.integrity_report()["valid"])
+            self.assertFalse(connection.in_transaction)
+        finally:
+            connection.set_trace_callback(None)
+            # Prevent the regression from leaking this test's fixture transaction.
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+        self.assertEqual([sql for sql in statements if sql in {"BEGIN", "COMMIT", "ROLLBACK"}],
+                         ["BEGIN", "ROLLBACK"])
+        self.assertEqual(connection.total_changes, before)
+
+    @unittest.skipUnless(hasattr(sqlite3.Connection, "autocommit"), "Requires SQLite autocommit control")
+    def test_integrity_preserves_autocommit_failure_and_a_callers_transaction(self):
+        connection = self.store.connection
+        connection.autocommit = True
+        connection.execute("PRAGMA query_only = ON")
+        before = connection.total_changes
+        with mock.patch.object(PointInTimeStore, "_active_observation_conflicts",
+                               side_effect=RuntimeError("autocommit synthetic scan failure")):
+            try:
+                with self.assertRaisesRegex(RuntimeError, "^autocommit synthetic scan failure$"):
+                    self.store.integrity_report()
+                self.assertFalse(connection.in_transaction)
+            finally:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+
+            connection.execute("BEGIN")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "^autocommit synthetic scan failure$"):
+                    self.store.integrity_report()
+                self.assertTrue(connection.in_transaction)
+            finally:
+                connection.execute("ROLLBACK")
         self.assertEqual(connection.total_changes, before)
 
     def test_integrity_report_is_clean_for_valid_store(self):
