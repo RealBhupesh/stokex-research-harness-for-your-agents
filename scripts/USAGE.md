@@ -15,18 +15,18 @@ The packet is restricted to evidence available at the cutoff. The integrity
 report checks internal consistency only, not source authenticity, dataset
 completeness or investment suitability.
 
-Packet export needs SQLite 3.25 or later (window-function support). To compare
-the full packet command and frozen research bundles across two local checkouts
-with synthetic data and no credentials, run from the newer checkout on Linux or
-macOS:
+Packet export and evidence integrity checks need SQLite 3.25 or later
+(window-function support). To compare two local checkouts with synthetic data
+and no credentials, run from the newer checkout on Linux or macOS:
 
 ```bash
 python -m tests.bench_packet /path/to/before /path/to/after
+python -m tests.bench_packet /path/to/before /path/to/after --operation integrity
 ```
 
-The benchmark reports median wall time and peak memory. It checks packet
-contents (except the generated timestamp) and verifies identical research
-bundles, including their evidence hashes and conflict gates.
+The benchmark reports median wall time and peak memory. It checks identical
+packet contents (except the generated timestamp) or byte-identical integrity
+reports, and verifies identical research bundles, evidence hashes and gates.
 
 # Calculation helper
 Python standard library only. No credentials, market-data access or orders.

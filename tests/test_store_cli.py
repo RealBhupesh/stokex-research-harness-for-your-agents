@@ -292,6 +292,48 @@ class CliTests(unittest.TestCase):
         code, payload, error = self.call(["integrity", str(self.database)])
         self.assertEqual((code, payload["valid"], error), (0, True, None))
 
+    def test_integrity_loads_only_competing_rows_and_preserves_diagnostic_order(self):
+        records = synthetic_envelopes()
+        template = records[4]["record"]
+
+        def observation(oid, field="financial.revenue", **changes):
+            records.append(envelope("observation", {**template, "observation_id": oid, "field": field, **changes}))
+
+        for i in range(16):
+            stamp = f"2026-04-01T00:00:{i:02d}Z"
+            observation(f"singleton_{i:02d}", available_at=stamp, valid_from=stamp)
+        observation("later_report", value_number=102.0, available_at="2026-05-02T00:00:00Z")
+        observation("quarantined", quality_status="QUARANTINED", value_number=103.0)
+        observation("duplicate_b", field="financial.profit")
+        observation("duplicate_a", field="financial.profit")
+        observation("revision", revision_of="singleton_00", revision_number=1, value_number=104.0,
+                    available_at="2026-05-03T00:00:00Z", valid_from="2026-05-03T00:00:00Z")
+        write_jsonl(self.source, records)
+        self.assertEqual(self.call(["ingest", str(self.database), str(self.source)])[0], 0)
+        loaded = []
+        real_open = PointInTimeStore.open
+
+        def counted_open(path):
+            store = real_open(path)
+
+            def row_factory(cursor, values):
+                row = sqlite3.Row(cursor, values)
+                if {"observation_id", "available_at", "value_type"}.issubset(row.keys()):
+                    loaded.append(row["observation_id"])
+                return row
+
+            store.connection.row_factory = row_factory
+            return store
+
+        with mock.patch.object(PointInTimeStore, "open", side_effect=counted_open):
+            code, report, error = self.call(["integrity", str(self.database)])
+        self.assertEqual((code, error, report["valid"]), (0, None, False))
+        self.assertEqual([(d["code"], d["observation_ids"]) for d in report["errors"]],
+                         [("EQUAL_TIME_CONFLICT", ["observation_example", "later_report"])])
+        self.assertEqual([(d["code"], d["observation_ids"]) for d in report["warnings"]],
+                         [("EQUAL_TIME_CONFLICT", ["duplicate_a", "duplicate_b"])])
+        self.assertEqual(loaded, ["duplicate_a", "duplicate_b", "observation_example", "later_report"])
+
     def test_validation_error_is_structured_json(self):
         code, payload, error = self.call(["as-of", str(self.root / "missing.sqlite3"), "sec", "field", "--cutoff", "not-a-time"])
         self.assertNotEqual(code, 0)

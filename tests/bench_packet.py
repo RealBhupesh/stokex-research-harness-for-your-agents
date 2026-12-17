@@ -1,4 +1,4 @@
-"""Compare STOCKEX packet exports across two local checkouts on synthetic data.
+"""Compare STOCKEX packet exports or integrity reports on the same synthetic data.
 
 Run from the patched checkout:
     python -m tests.bench_packet /path/to/baseline /path/to/patched
@@ -63,20 +63,29 @@ def seed(path, rows_per_field, metadata_bytes):
         add("quarantined-source", FIELDS[0], rows_per_field + 1, quality="QUARANTINED")
 
 
-def run(checkout, database):
-    cmd = [sys.executable, "-c", RUNNER, "packet", str(database), SECURITY, "--cutoff",
-           CUTOFF, "--fields", *FIELDS, "synthetic.missing"]
+def run(checkout, database, operation):
+    cmd = [sys.executable, "-c", RUNNER, operation, str(database)]
+    if operation == "packet":
+        cmd.extend([SECURITY, "--cutoff", CUTOFF, "--fields", *FIELDS, "synthetic.missing"])
     start = time.perf_counter()
     proc = subprocess.run(cmd, cwd=checkout, check=True, capture_output=True, text=True, env=SUBPROCESS_ENV)
     elapsed = time.perf_counter() - start
     rss_kib = int(proc.stderr.strip().removeprefix("peak_rss_kib="))
-    packet = json.loads(proc.stdout)
-    del packet["generated_at"]  # Wall-clock field is intentionally nondeterministic.
-    assert len(packet["observations"]) == len(FIELDS)
-    assert packet["gaps"] == ["synthetic.missing"]
-    assert [row["observation_id"] for row in packet["conflicts"][0]["observations"]][0] == "competing-source"
-    assert packet["integrity"]["quarantined_records_excluded"] == 1
-    digest = hashlib.sha256(json.dumps(packet, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    payload = json.loads(proc.stdout)
+    if operation == "packet":
+        del payload["generated_at"]  # Wall-clock field is intentionally nondeterministic.
+        assert len(payload["observations"]) == len(FIELDS)
+        assert payload["gaps"] == ["synthetic.missing"]
+        assert [row["observation_id"] for row in payload["conflicts"][0]["observations"]][0] == "competing-source"
+        assert payload["integrity"]["quarantined_records_excluded"] == 1
+        output_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    else:
+        assert payload["valid"] is False
+        assert [error["code"] for error in payload["errors"]] == ["EQUAL_TIME_CONFLICT"]
+        assert payload["errors"][0]["observation_ids"][0] == "competing-source"
+        assert payload["warnings"] == []
+        output_bytes = proc.stdout.encode()
+    digest = hashlib.sha256(output_bytes).hexdigest()
     return elapsed, rss_kib, digest
 
 
@@ -112,6 +121,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
+    parser.add_argument("--operation", choices=("packet", "integrity"), default="packet")
     parser.add_argument("--rows-per-field", type=int, default=5000)
     parser.add_argument("--metadata-bytes", type=int, default=512)
     parser.add_argument("--rounds", type=int, default=5)
@@ -125,17 +135,18 @@ def main():
         samples = [[], []]
         for index in range(args.rounds + 1):
             for side in ([0, 1] if index % 2 == 0 else [1, 0]):
-                sample = run(checkouts[side], database)
+                sample = run(checkouts[side], database, args.operation)
                 if index:
                     samples[side].append(sample)
         evidence_digest = verify_research(checkouts, database)
     digests = {digest for group in samples for _, _, digest in group}
     if len(digests) != 1:
-        raise SystemExit(f"packet output changed: {sorted(digests)}")
+        raise SystemExit(f"{args.operation} output changed: {sorted(digests)}")
     print(f"Python {sys.version.split()[0]}, SQLite {sqlite3.sqlite_version}, {sys.platform}")
     print(f"{len(FIELDS) * args.rows_per_field + 2:,} synthetic rows; {args.metadata_bytes} padding bytes/row; "
           f"{args.rounds} timed runs per version after one warmup")
-    print("Matching packet SHA-256 (excluding generated_at): " + digests.pop())
+    label = "canonical packet excluding generated_at" if args.operation == "packet" else "integrity output"
+    print(f"Matching {label} SHA-256: " + digests.pop())
     print(f"Byte-identical research bundles and verified blocker; evidence SHA-256: {evidence_digest}")
     for name, group in zip(("before", "after"), samples):
         print(f"{name}: median {statistics.median(s[0] for s in group):.4f}s, "

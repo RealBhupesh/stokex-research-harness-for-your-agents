@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
-from typing import Callable, Iterator
+from typing import Callable, Iterable, Iterator
 
 from .records import (
     IssuerRecord,
@@ -858,25 +858,34 @@ class PointInTimeStore:
         return [{"code": code, "left_id": row["left_id"], "right_id": row["right_id"]} for row in rows]
 
     def _active_observation_conflicts(self) -> list[dict]:
+        # Keep the global check narrow: transfer values only for competing rows.
+        # Partition by the original nullable keys so legacy grouping is unchanged.
         rows = self.connection.execute(
             """
-            SELECT * FROM observations
-            WHERE (quality_status IS NULL OR quality_status != 'QUARANTINED') AND valid_to IS NULL
-            ORDER BY security_id ASC, field ASC, valid_from ASC, available_at ASC, observation_id ASC
+            WITH ranked AS (
+                SELECT rowid AS observation_rowid,
+                    COUNT(*) OVER (PARTITION BY security_id, field, valid_from) AS competing_count
+                FROM observations
+                WHERE (quality_status IS NULL OR quality_status != 'QUARANTINED') AND valid_to IS NULL
+            )
+            SELECT o.security_id, o.field, o.valid_from, o.available_at, o.observation_id,
+                o.value_type, o.value_number, o.value_text, o.unit
+            FROM ranked JOIN observations AS o ON o.rowid = ranked.observation_rowid
+            WHERE ranked.competing_count > 1
+            ORDER BY o.security_id ASC, o.field ASC, o.valid_from ASC, o.available_at ASC, o.observation_id ASC
             """
-        ).fetchall()
+        )
         problems = []
         for (security_id, field, valid_from), group in _group_equal_time_observations(rows).items():
-            if len(group) > 1:
-                values = {_canonical_observation_value(row) for row in group}
-                problems.append({
-                    "security_id": security_id,
-                    "field": field,
-                    "valid_from": valid_from,
-                    "available_at": [row["available_at"] for row in group],
-                    "observation_ids": [row["observation_id"] for row in group],
-                    "values_differ": len(values) > 1,
-                })
+            values = {_canonical_observation_value(row) for row in group}
+            problems.append({
+                "security_id": security_id,
+                "field": field,
+                "valid_from": valid_from,
+                "available_at": [row["available_at"] for row in group],
+                "observation_ids": [row["observation_id"] for row in group],
+                "values_differ": len(values) > 1,
+            })
         return problems
 
     def _assert_exists(
@@ -1005,7 +1014,7 @@ def _observation_from_row(row: sqlite3.Row) -> dict:
     return observation
 
 
-def _group_equal_time_observations(rows: list[sqlite3.Row]) -> dict[tuple[str, str, str], list[sqlite3.Row]]:
+def _group_equal_time_observations(rows: Iterable[sqlite3.Row]) -> dict[tuple[str, str, str], list[sqlite3.Row]]:
     groups: dict[tuple[str, str, str], list[sqlite3.Row]] = {}
     for row in rows:
         key = (row["security_id"], row["field"], row["valid_from"])
