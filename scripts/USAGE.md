@@ -11,7 +11,9 @@ python -m stockex.cli packet research.sqlite3 INE000A01001 --cutoff 2026-06-01T1
 python -m stockex.cli integrity research.sqlite3
 ```
 
-The packet is restricted to evidence available at the cutoff. The integrity
+The packet is restricted to evidence available at the cutoff. Observations,
+conflicts, corporate actions and source provenance come from one SQLite
+snapshot even if another connection commits during the export. The integrity
 report checks internal consistency only, not source authenticity, dataset
 completeness or investment suitability.
 

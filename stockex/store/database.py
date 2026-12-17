@@ -534,10 +534,19 @@ class PointInTimeStore:
         cutoff: str,
         fields: list[str] | None = None,
     ) -> dict:
-        """Return deterministic, cutoff-valid evidence for one security."""
+        """Return cutoff-valid evidence for one security from a single database snapshot."""
         self._ensure_open()
         normalized_cutoff = normalize_timestamp(cutoff, "cutoff")
         requested_fields = _normalize_fields(fields)
+        if self.connection.in_transaction:
+            return self._packet_at_cutoff(security_id, normalized_cutoff, requested_fields)
+        # Pin all constituent reads to the same snapshot without taking a write lock.
+        with self.transaction():
+            return self._packet_at_cutoff(security_id, normalized_cutoff, requested_fields)
+
+    def _packet_at_cutoff(
+        self, security_id: str, normalized_cutoff: str, requested_fields: list[str] | None
+    ) -> dict:
         if requested_fields is None:
             requested_fields = [
                 row["field"] for row in self.connection.execute(

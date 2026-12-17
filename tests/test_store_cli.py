@@ -12,6 +12,7 @@ from stockex import cli
 from stockex.cli import main
 from stockex.store.database import PointInTimeStore
 from stockex.store.importer import ImportFailure, import_jsonl
+from stockex.store.records import validate_envelope
 from stockex.store.schema import SCHEMA_VERSION
 
 
@@ -236,6 +237,36 @@ class CliTests(unittest.TestCase):
         self.call(["ingest", str(self.database), str(self.source)])
         code, payload, error = self.call(["packet", str(self.database), "SEC_EXAMPLE", "--cutoff", "2026-06-01T00:00:00Z"])
         self.assertEqual((code, payload["security_id"], error), (0, "SEC_EXAMPLE", None))
+
+    def test_packet_uses_one_snapshot_when_ingest_commits_between_queries(self):
+        records = synthetic_envelopes()
+        write_jsonl(self.source, records)
+        self.assertEqual(self.call(["ingest", str(self.database), str(self.source)])[0], 0)
+        args = ["packet", str(self.database), "SEC_EXAMPLE", "--cutoff", "2026-06-01T00:00:00Z"]
+        previous = self.call(args)[1]
+        competing = envelope("observation", {**records[4]["record"],
+                                            "observation_id": "concurrent", "value_number": 75.0})
+        action = envelope("corporate_action", {**records[-1]["record"], "action_id": "concurrent_action"})
+        read_actions = PointInTimeStore._corporate_actions_as_of
+        with PointInTimeStore.open(self.database) as writer:
+            def commit_then_read(reader, security_id, cutoff):
+                with writer.transaction():
+                    writer.ingest(validate_envelope(competing))
+                    writer.ingest(validate_envelope(action))
+                return read_actions(reader, security_id, cutoff)
+
+            with mock.patch.object(PointInTimeStore, "_corporate_actions_as_of", new=commit_then_read):
+                code, overlapping, error = self.call(args)
+        self.assertEqual((code, error), (0, None))
+        for packet in (previous, overlapping):
+            del packet["generated_at"]
+        self.assertEqual(overlapping, previous)
+
+        later = self.call(args)[1]
+        self.assertEqual([row["action_id"] for row in later["corporate_actions"]],
+                         ["action_example", "concurrent_action"])
+        self.assertEqual([row["observation_id"] for row in later["conflicts"][0]["observations"]],
+                         ["concurrent", "observation_example"])
 
     def test_packet_loads_only_selected_and_competing_rows_with_provenance(self):
         records = synthetic_envelopes()
