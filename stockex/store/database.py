@@ -595,8 +595,20 @@ class PointInTimeStore:
         }
 
     def integrity_report(self) -> dict:
-        """Diagnose corruption that cannot be represented by normal ingestion."""
+        """Diagnose corruption and report counts from the same database snapshot."""
         self._ensure_open()
+        if self.connection.in_transaction:
+            return self._integrity_at_snapshot()
+        # Pin one read snapshot. On Python 3.12+ when Connection.autocommit
+        # is True, Connection.commit() and rollback() ignore an explicit BEGIN.
+        self.connection.execute("BEGIN")
+        try:
+            return self._integrity_at_snapshot()
+        finally:
+            if self.connection.in_transaction:
+                self.connection.execute("ROLLBACK")
+
+    def _integrity_at_snapshot(self) -> dict:
         errors: list[dict] = []
         warnings: list[dict] = []
 
