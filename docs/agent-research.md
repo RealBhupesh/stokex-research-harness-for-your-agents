@@ -62,8 +62,14 @@ This incomplete example intentionally blocks until actual cited reports and
 review are supplied. Relative database paths resolve beside the input file.
 Store conflicts and requested-field gaps are retained as controlling evidence,
 not discarded when selecting a convenient observation. Reconcile them with new
-source evidence before building a new review iteration. The observation quality
-label `VERIFIED` is itself supplied evidence metadata, not an independent audit.
+source evidence before building a new review iteration. For supplied packets,
+equal-time conflict checks compare timestamp instants rather than timezone
+spellings; the original evidence and digest are preserved. Older bundles that
+passed despite such a conflict will no longer replay. Re-synthesize their frozen
+`input.json` into a new output directory to obtain the updated result.
+
+The observation quality label `VERIFIED` is itself supplied evidence metadata,
+not an independent audit.
 An observation record without `quality_status` is stored as `PROVISIONAL`, and an
 original observation without `valid_from` is valid from its `available_at`.
 Corporate-action records require `available_at`.
