@@ -595,8 +595,15 @@ class PointInTimeStore:
         }
 
     def integrity_report(self) -> dict:
-        """Diagnose corruption that cannot be represented by normal ingestion."""
+        """Diagnose corruption and report counts from the same database snapshot."""
         self._ensure_open()
+        if self.connection.in_transaction:
+            return self._integrity_at_snapshot()
+        # A concurrent import must not change counts after the conflict scan.
+        with self.transaction():
+            return self._integrity_at_snapshot()
+
+    def _integrity_at_snapshot(self) -> dict:
         errors: list[dict] = []
         warnings: list[dict] = []
 

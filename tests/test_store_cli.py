@@ -323,6 +323,36 @@ class CliTests(unittest.TestCase):
         code, payload, error = self.call(["integrity", str(self.database)])
         self.assertEqual((code, payload["valid"], error), (0, True, None))
 
+    def test_integrity_uses_one_snapshot_when_conflict_commits_before_counts(self):
+        records = synthetic_envelopes()
+        write_jsonl(self.source, records)
+        self.assertEqual(self.call(["ingest", str(self.database), str(self.source)])[0], 0)
+        args = ["integrity", str(self.database)]
+        code, before, error = self.call(args)
+        self.assertEqual((code, error, before["valid"], before["counts"]["observations"]),
+                         (0, None, True, 1))
+        competing = envelope(
+            "observation", {**records[4]["record"], "observation_id": "concurrent_conflict",
+                            "value_number": 75.0},
+        )
+        scan = PointInTimeStore._active_observation_conflicts
+        with PointInTimeStore.open(self.database) as writer:
+            def commit_after_conflict_scan(reader):
+                result = scan(reader)
+                writer.ingest(validate_envelope(competing))
+                return result
+
+            with mock.patch.object(PointInTimeStore, "_active_observation_conflicts",
+                                   new=commit_after_conflict_scan):
+                code, overlapping, error = self.call(args)
+
+        self.assertEqual((code, error), (0, None))
+        self.assertEqual(overlapping, before)
+        code, after, error = self.call(args)
+        self.assertEqual((code, error, after["valid"], after["counts"]["observations"]),
+                         (0, None, False, 2))
+        self.assertEqual([problem["code"] for problem in after["errors"]], ["EQUAL_TIME_CONFLICT"])
+
     def test_integrity_loads_only_competing_rows_and_preserves_diagnostic_order(self):
         records = synthetic_envelopes()
         template = records[4]["record"]

@@ -2,6 +2,7 @@ import pathlib
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 from stockex.store.database import PointInTimeStore
 from stockex.store.records import StoreValidationError, validate_envelope
@@ -656,6 +657,41 @@ class EvidencePacketTests(StoreFixture):
         report = self.store.integrity_report()
         self.assertFalse(report["valid"])
         self.assertIn("EQUAL_TIME_CONFLICT", [error["code"] for error in report["errors"]])
+
+    def test_integrity_keeps_the_callers_transaction_and_does_not_write(self):
+        connection = self.store.connection
+        with self.assertRaisesRegex(RuntimeError, "abort synthetic ingestion"):
+            with self.store.transaction():
+                self.ingest_observation("pending", "financial.revenue", 100.0, "2026-05-01T00:00:00Z")
+                previous_changes = connection.total_changes
+                report = self.store.integrity_report()
+                self.assertEqual(report["counts"]["observations"], 1)
+                self.assertEqual(connection.total_changes, previous_changes)
+                self.assertTrue(connection.in_transaction)
+                raise RuntimeError("abort synthetic ingestion")
+        self.assertEqual(self.store.integrity_report()["counts"]["observations"], 0)
+        self.assertFalse(connection.in_transaction)
+
+    def test_integrity_releases_only_a_snapshot_it_owns_after_a_failed_scan(self):
+        connection = self.store.connection
+        before = connection.total_changes
+        with mock.patch.object(PointInTimeStore, "_active_observation_conflicts",
+                               side_effect=RuntimeError("synthetic scan failure")):
+            with self.assertRaisesRegex(RuntimeError, "synthetic scan failure"):
+                self.store.integrity_report()
+            self.assertFalse(connection.in_transaction)
+
+            connection.execute("BEGIN")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "synthetic scan failure"):
+                    self.store.integrity_report()
+                self.assertTrue(connection.in_transaction)
+            finally:
+                connection.rollback()
+
+        self.assertTrue(self.store.integrity_report()["valid"])
+        self.assertFalse(connection.in_transaction)
+        self.assertEqual(connection.total_changes, before)
 
     def test_integrity_report_is_clean_for_valid_store(self):
         report = self.store.integrity_report()
