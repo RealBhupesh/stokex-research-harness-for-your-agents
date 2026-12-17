@@ -3,6 +3,7 @@ import io
 import json
 import pathlib
 import os
+import sqlite3
 import tempfile
 import unittest
 from unittest import mock
@@ -11,6 +12,7 @@ from stockex import cli
 from stockex.cli import main
 from stockex.store.database import PointInTimeStore
 from stockex.store.importer import ImportFailure, import_jsonl
+from stockex.store.records import validate_envelope
 from stockex.store.schema import SCHEMA_VERSION
 
 
@@ -236,10 +238,132 @@ class CliTests(unittest.TestCase):
         code, payload, error = self.call(["packet", str(self.database), "SEC_EXAMPLE", "--cutoff", "2026-06-01T00:00:00Z"])
         self.assertEqual((code, payload["security_id"], error), (0, "SEC_EXAMPLE", None))
 
+    def test_packet_uses_one_snapshot_when_ingest_commits_between_queries(self):
+        records = synthetic_envelopes()
+        write_jsonl(self.source, records)
+        self.assertEqual(self.call(["ingest", str(self.database), str(self.source)])[0], 0)
+        args = ["packet", str(self.database), "SEC_EXAMPLE", "--cutoff", "2026-06-01T00:00:00Z"]
+        previous = self.call(args)[1]
+        competing = envelope("observation", {**records[4]["record"],
+                                            "observation_id": "concurrent", "value_number": 75.0})
+        action = envelope("corporate_action", {**records[-1]["record"], "action_id": "concurrent_action"})
+        read_actions = PointInTimeStore._corporate_actions_as_of
+        with PointInTimeStore.open(self.database) as writer:
+            def commit_then_read(reader, security_id, cutoff):
+                with writer.transaction():
+                    writer.ingest(validate_envelope(competing))
+                    writer.ingest(validate_envelope(action))
+                return read_actions(reader, security_id, cutoff)
+
+            with mock.patch.object(PointInTimeStore, "_corporate_actions_as_of", new=commit_then_read):
+                code, overlapping, error = self.call(args)
+        self.assertEqual((code, error), (0, None))
+        for packet in (previous, overlapping):
+            del packet["generated_at"]
+        self.assertEqual(overlapping, previous)
+
+        later = self.call(args)[1]
+        self.assertEqual([row["action_id"] for row in later["corporate_actions"]],
+                         ["action_example", "concurrent_action"])
+        self.assertEqual([row["observation_id"] for row in later["conflicts"][0]["observations"]],
+                         ["concurrent", "observation_example"])
+
+    def test_packet_loads_only_selected_and_competing_rows_with_provenance(self):
+        records = synthetic_envelopes()
+        template = records[4]["record"]
+        records.append(envelope("source", {"source_id": "source_other", "publisher": "Second source",
+                                           "available_at": "2020-01-01T00:00:00Z"}))
+
+        def observation(**changes):
+            records.append(envelope("observation", {**template, **changes}))
+
+        for i in range(40):
+            stamp = f"2026-04-01T00:00:{i:02d}Z"
+            observation(observation_id=f"obsolete_{i:02d}", available_at=stamp, valid_from=stamp)
+        observation(observation_id="zz_competing", value_number=101.0, source_id="source_other",
+                    available_at="2026-05-02T00:00:00Z")
+        observation(observation_id="profit", field="financial.profit")
+        observation(observation_id="quarantined", quality_status="QUARANTINED",
+                    available_at="2026-05-03T00:00:00Z", valid_from="2026-05-03T00:00:00Z")
+        write_jsonl(self.source, records)
+        self.assertEqual(self.call(["ingest", str(self.database), str(self.source)])[0], 0)
+
+        loaded = []
+        real_open = PointInTimeStore.open
+
+        def counted_open(path):
+            store = real_open(path)
+
+            def row_factory(cursor, values):
+                row = sqlite3.Row(cursor, values)
+                keys = row.keys()
+                if "observation_id" in keys and "canonical_json" in keys:
+                    loaded.append(row["observation_id"])
+                return row
+
+            store.connection.row_factory = row_factory
+            return store
+
+        with mock.patch.object(PointInTimeStore, "open", side_effect=counted_open):
+            code, packet, error = self.call(["packet", str(self.database), "SEC_EXAMPLE",
+                                             "--cutoff", "2026-06-01T00:00:00Z",
+                                             "--fields", "financial.revenue", "financial.profit", "missing"])
+        self.assertEqual((code, error), (0, None))
+        self.assertEqual([row["observation_id"] for row in packet["observations"]],
+                         ["profit", "observation_example"])
+        self.assertEqual([row["observation_id"] for row in packet["conflicts"][0]["observations"]],
+                         ["observation_example", "zz_competing"])
+        self.assertEqual([row["source_id"] for row in packet["sources"]], ["source_example", "source_other"])
+        self.assertEqual(packet["gaps"], ["missing"])
+        self.assertEqual(packet["integrity"]["quarantined_records_excluded"], 1)
+        self.assertCountEqual(loaded, ["profit", "observation_example", "zz_competing"])
+
     def test_integrity_outputs_valid_report(self):
         self.assertEqual(self.call(["init", str(self.database)])[0], 0)
         code, payload, error = self.call(["integrity", str(self.database)])
         self.assertEqual((code, payload["valid"], error), (0, True, None))
+
+    def test_integrity_loads_only_competing_rows_and_preserves_diagnostic_order(self):
+        records = synthetic_envelopes()
+        template = records[4]["record"]
+
+        def observation(oid, field="financial.revenue", **changes):
+            records.append(envelope("observation", {**template, "observation_id": oid, "field": field, **changes}))
+
+        for i in range(16):
+            stamp = f"2026-04-01T00:00:{i:02d}Z"
+            observation(f"singleton_{i:02d}", available_at=stamp, valid_from=stamp)
+        observation("later_report", value_number=102.0, available_at="2026-05-02T00:00:00Z")
+        observation("quarantined", quality_status="QUARANTINED", value_number=103.0)
+        observation("duplicate_b", field="financial.profit")
+        observation("duplicate_a", field="financial.profit")
+        observation("revision", revision_of="singleton_00", revision_number=1, value_number=104.0,
+                    available_at="2026-05-03T00:00:00Z", valid_from="2026-05-03T00:00:00Z")
+        write_jsonl(self.source, records)
+        self.assertEqual(self.call(["ingest", str(self.database), str(self.source)])[0], 0)
+        loaded = []
+        real_open = PointInTimeStore.open
+
+        def counted_open(path):
+            store = real_open(path)
+
+            def row_factory(cursor, values):
+                row = sqlite3.Row(cursor, values)
+                if {"observation_id", "available_at", "value_type"}.issubset(row.keys()):
+                    loaded.append(row["observation_id"])
+                return row
+
+            store.connection.row_factory = row_factory
+            return store
+
+        with mock.patch.object(PointInTimeStore, "open", side_effect=counted_open):
+            code, report, error = self.call(["integrity", str(self.database)])
+        self.assertEqual((code, error, report["valid"]), (0, None, False))
+        self.assertEqual([(d["code"], d["observation_ids"]) for d in report["errors"]],
+                         [("EQUAL_TIME_CONFLICT", ["observation_example", "later_report"])])
+        self.assertEqual([(d["code"], d["observation_ids"]) for d in report["warnings"]],
+                         [("EQUAL_TIME_CONFLICT", ["duplicate_a", "duplicate_b"])])
+        self.assertEqual(loaded, ["duplicate_a", "duplicate_b", "observation_example", "later_report"])
 
     def test_validation_error_is_structured_json(self):
         code, payload, error = self.call(["as-of", str(self.root / "missing.sqlite3"), "sec", "field", "--cutoff", "not-a-time"])

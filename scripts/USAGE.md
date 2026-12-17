@@ -11,9 +11,24 @@ python -m stockex.cli packet research.sqlite3 INE000A01001 --cutoff 2026-06-01T1
 python -m stockex.cli integrity research.sqlite3
 ```
 
-The packet is restricted to evidence available at the cutoff. The integrity
+The packet is restricted to evidence available at the cutoff. Observations,
+conflicts, corporate actions and source provenance come from one SQLite
+snapshot even if another connection commits during the export. The integrity
 report checks internal consistency only, not source authenticity, dataset
 completeness or investment suitability.
+
+Packet export and evidence integrity checks need SQLite 3.25 or later
+(window-function support). To compare two local checkouts with synthetic data
+and no credentials, run from the newer checkout on Linux or macOS:
+
+```bash
+python -m tests.bench_packet /path/to/before /path/to/after
+python -m tests.bench_packet /path/to/before /path/to/after --operation integrity
+```
+
+The benchmark reports median wall time and peak memory. It checks identical
+packet contents (except the generated timestamp) or byte-identical integrity
+reports, and verifies identical research bundles, evidence hashes and gates.
 
 # Calculation helper
 Python standard library only. No credentials, market-data access or orders.

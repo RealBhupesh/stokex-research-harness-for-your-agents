@@ -160,18 +160,22 @@ def synthesize_research(evidence_packet: dict, reports: list[dict], skeptical_re
         source_available = source_times.get(sid) if _text(sid) else None
         if available and source_available and available < source_available:
             error("OBSERVATION_PRECEDES_SOURCE", path, "Observation cannot be available before its source")
-        for bound in ("valid_from", "valid_to"):
+        valid_from = _time(observation.get("valid_from"))
+        for bound, valid in (("valid_from", valid_from), ("valid_to", _time(observation.get("valid_to")))):
             if observation.get(bound) is not None:
-                valid = _time(observation[bound])
                 if not valid or not cutoff or (bound == "valid_from" and valid > cutoff) or (bound == "valid_to" and valid <= cutoff):
                     error("OBSERVATION_NOT_VALID_AT_CUTOFF", path, "Observation validity bounds exclude the cutoff or are malformed")
         # Equal-time differing claims cannot be silently combined into consensus.
+        # Compare timezone-aware instants, not timestamp spellings, while leaving
+        # the original evidence and its digest untouched for bundle replay.
         try:
-            key = tuple(_canonical(observation.get(field)) for field in ("security_id", "field", "period_end", "valid_from", "available_at", "revision_number"))
+            key = (tuple(_canonical(observation.get(field)) for field in
+                         ("security_id", "field", "period_end", "revision_number")), valid_from, available)
             value = _canonical(observation.get("value"))
-            if key in observation_values and observation_values[key] != value:
-                error("OBSERVATION_CONFLICT", path, "Equal-time observations disagree; reconcile controlling evidence first")
-            observation_values[key] = value
+            if available is not None and (valid_from is not None or observation.get("valid_from") is None):
+                if key in observation_values and observation_values[key] != value:
+                    error("OBSERVATION_CONFLICT", path, "Equal-time observations disagree; reconcile controlling evidence first")
+                observation_values[key] = value
         except (ValueError, TypeError, OverflowError):
             error("OBSERVATION_INVALID", path, "Observation must contain finite JSON data")
 

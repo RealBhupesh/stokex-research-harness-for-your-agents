@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from stockex.cli import main
+from stockex.research import build_evidence_packet
 from stockex.research_run import run_research, verify_research_bundle
 
 
@@ -104,6 +105,37 @@ class ResearchRunTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(["research-synthesize", str(self.source), "--out", str(self.output)]), 3)
             self.assertEqual(main(["research-verify", str(self.output)]), 0)
+
+    def test_cli_compares_observation_vintages_by_instant_without_rewriting_evidence(self):
+        for name, available_at, valid_from, value, expected_exit in (
+            ("conflict", "2026-09-12T12:30:00Z", "2026-09-11T22:30:00Z", 101, 3),
+            ("agreement", "2026-09-12T12:30:00Z", "2026-09-11T22:30:00Z", 100, 0),
+            ("later_availability", "2026-09-12T12:30:01Z", "2026-09-11T22:30:00Z", 101, 0),
+            ("different_validity_start", "2026-09-12T12:30:00Z", "2026-09-11T22:30:01Z", 101, 0),
+        ):
+            with self.subTest(name=name):
+                supplied = json.loads(FIXTURE.read_text())
+                packet = supplied["evidence_packet"]
+                first = {**packet["observations"][0], "valid_from": "2026-09-12T04:00:00+05:30"}
+                second = {**first, "id": "O2", "source_id": "S2", "available_at": available_at,
+                          "valid_from": valid_from, "value": value}
+                second_source = {**packet["sources"][0], "id": "S2",
+                                 "url": "https://www.nseindia.com/another-example"}
+                packet = build_evidence_packet(packet["metadata"], packet["mandate"],
+                                               [*packet["sources"], second_source], [first, second])
+                supplied["evidence_packet"] = packet
+                for report in [*supplied["reports"], supplied["skeptical_review"]]:
+                    report["evidence_digest"] = packet["evidence_digest"]
+                self.source.write_text(json.dumps(supplied))
+                output = self.root / name
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(main(["research-synthesize", str(self.source), "--out", str(output)]), expected_exit)
+                    self.assertEqual(main(["research-verify", str(output)]), 0)
+                result = json.loads((output / "result.json").read_text())
+                self.assertEqual("OBSERVATION_CONFLICT" in {item["code"] for item in result["errors"]},
+                                 expected_exit == 3)
+                frozen = json.loads((output / "input.json").read_text())["evidence_packet"]
+                self.assertEqual(frozen, packet)
 
     def test_conflicting_input_modes_rejected_before_artifact_creation(self):
         supplied = json.loads(self.source.read_text())

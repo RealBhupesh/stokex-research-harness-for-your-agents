@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
-from typing import Callable, Iterator
+from typing import Callable, Iterable, Iterator
 
 from .records import (
     IssuerRecord,
@@ -534,10 +534,19 @@ class PointInTimeStore:
         cutoff: str,
         fields: list[str] | None = None,
     ) -> dict:
-        """Return deterministic, cutoff-valid evidence for one security."""
+        """Return cutoff-valid evidence for one security from a single database snapshot."""
         self._ensure_open()
         normalized_cutoff = normalize_timestamp(cutoff, "cutoff")
         requested_fields = _normalize_fields(fields)
+        if self.connection.in_transaction:
+            return self._packet_at_cutoff(security_id, normalized_cutoff, requested_fields)
+        # Pin all constituent reads to the same snapshot without taking a write lock.
+        with self.transaction():
+            return self._packet_at_cutoff(security_id, normalized_cutoff, requested_fields)
+
+    def _packet_at_cutoff(
+        self, security_id: str, normalized_cutoff: str, requested_fields: list[str] | None
+    ) -> dict:
         if requested_fields is None:
             requested_fields = [
                 row["field"] for row in self.connection.execute(
@@ -553,10 +562,9 @@ class PointInTimeStore:
                 )
             ]
 
-        observations = self._observations_for_fields(security_id, normalized_cutoff, requested_fields)
+        observations, conflicts = self._packet_observations(security_id, normalized_cutoff, requested_fields)
         selected_fields = {row["field"] for row in observations}
         gaps = [field for field in requested_fields if field not in selected_fields]
-        conflicts = self._observation_conflicts(security_id, normalized_cutoff, requested_fields)
         corporate_actions = self._corporate_actions_as_of(security_id, normalized_cutoff)
         source_ids = {
             row["source_id"] for row in observations + corporate_actions if row["source_id"] is not None
@@ -734,56 +742,48 @@ class PointInTimeStore:
         ).fetchone()
         return None if row is None else dict(row)
 
-    def _observations_for_fields(
+    def _packet_observations(
         self, security_id: str, cutoff: str, fields: list[str]
-    ) -> list[dict]:
+    ) -> tuple[list[dict], list[dict]]:
         if not fields:
-            return []
+            return [], []
         placeholders = ", ".join("?" for _ in fields)
+        # Rank narrow rows in SQLite before reading full provenance. Only the
+        # newest row per field and members of competing groups enter Python.
         rows = self.connection.execute(
             f"""
-            SELECT o.*
-            FROM observations AS o
-            JOIN sources AS s ON s.source_id = o.source_id
-            WHERE o.security_id = ? AND o.field IN ({placeholders})
-              AND o.available_at <= ? AND COALESCE(o.valid_from, o.available_at) <= ?
-              AND (o.valid_to IS NULL OR ? < o.valid_to)
-              AND (o.quality_status IS NULL OR o.quality_status != 'QUARANTINED')
-              AND s.available_at IS NOT NULL AND s.available_at <= ?
-            ORDER BY o.field ASC, COALESCE(o.valid_from, o.available_at) DESC, o.revision_number DESC,
-                o.observation_id ASC
-            """,
-            (security_id, *fields, cutoff, cutoff, cutoff, cutoff),
-        ).fetchall()
-        selected: list[dict] = []
-        selected_fields: set[str] = set()
-        for row in rows:
-            if row["field"] not in selected_fields:
-                selected.append(_observation_from_row(row))
-                selected_fields.add(row["field"])
-        return selected
-
-    def _observation_conflicts(self, security_id: str, cutoff: str, fields: list[str]) -> list[dict]:
-        if not fields:
-            return []
-        placeholders = ", ".join("?" for _ in fields)
-        rows = self.connection.execute(
-            f"""
-            SELECT o.*
-            FROM observations AS o
-            JOIN sources AS s ON s.source_id = o.source_id
-            WHERE o.security_id = ? AND o.field IN ({placeholders})
-              AND o.available_at <= ? AND COALESCE(o.valid_from, o.available_at) <= ?
-              AND (o.valid_to IS NULL OR ? < o.valid_to)
-              AND (o.quality_status IS NULL OR o.quality_status != 'QUARANTINED')
-              AND s.available_at IS NOT NULL AND s.available_at <= ?
+            WITH ranked AS (
+                SELECT o.rowid AS observation_rowid,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY o.field
+                        ORDER BY COALESCE(o.valid_from, o.available_at) DESC, o.revision_number DESC,
+                            o.observation_id ASC
+                    ) AS preference,
+                    COUNT(*) OVER (PARTITION BY o.field, o.valid_from) AS competing_count
+                FROM observations AS o
+                JOIN sources AS s ON s.source_id = o.source_id
+                WHERE o.security_id = ? AND o.field IN ({placeholders})
+                  AND o.available_at <= ? AND COALESCE(o.valid_from, o.available_at) <= ?
+                  AND (o.valid_to IS NULL OR ? < o.valid_to)
+                  AND (o.quality_status IS NULL OR o.quality_status != 'QUARANTINED')
+                  AND s.available_at IS NOT NULL AND s.available_at <= ?
+            )
+            SELECT o.*, ranked.preference, ranked.competing_count
+            FROM ranked JOIN observations AS o ON o.rowid = ranked.observation_rowid
+            WHERE ranked.preference = 1 OR ranked.competing_count > 1
             ORDER BY o.field ASC, COALESCE(o.valid_from, o.available_at) ASC, o.available_at ASC,
                 o.observation_id ASC
             """,
             (security_id, *fields, cutoff, cutoff, cutoff, cutoff),
-        ).fetchall()
-        grouped = _group_equal_time_observations(rows)
-        return [
+        )
+        selected: list[dict] = []
+        competing = []
+        for row in rows:
+            if row["preference"] == 1:
+                selected.append(_observation_from_row(row))
+            if row["competing_count"] > 1:
+                competing.append(row)
+        conflicts = [
             {
                 "security_id": security_id,
                 "field": field,
@@ -791,9 +791,9 @@ class PointInTimeStore:
                 "available_at": [row["available_at"] for row in group],
                 "observations": [_observation_from_row(row) for row in group],
             }
-            for (_security_id, field, valid_from), group in grouped.items()
-            if len(group) > 1
+            for (_security_id, field, valid_from), group in _group_equal_time_observations(competing).items()
         ]
+        return selected, conflicts
 
     def _corporate_actions_as_of(self, security_id: str, cutoff: str) -> list[dict]:
         rows = self.connection.execute(
@@ -867,25 +867,34 @@ class PointInTimeStore:
         return [{"code": code, "left_id": row["left_id"], "right_id": row["right_id"]} for row in rows]
 
     def _active_observation_conflicts(self) -> list[dict]:
+        # Keep the global check narrow: transfer values only for competing rows.
+        # Partition by the original nullable keys so legacy grouping is unchanged.
         rows = self.connection.execute(
             """
-            SELECT * FROM observations
-            WHERE (quality_status IS NULL OR quality_status != 'QUARANTINED') AND valid_to IS NULL
-            ORDER BY security_id ASC, field ASC, valid_from ASC, available_at ASC, observation_id ASC
+            WITH ranked AS (
+                SELECT rowid AS observation_rowid,
+                    COUNT(*) OVER (PARTITION BY security_id, field, valid_from) AS competing_count
+                FROM observations
+                WHERE (quality_status IS NULL OR quality_status != 'QUARANTINED') AND valid_to IS NULL
+            )
+            SELECT o.security_id, o.field, o.valid_from, o.available_at, o.observation_id,
+                o.value_type, o.value_number, o.value_text, o.unit
+            FROM ranked JOIN observations AS o ON o.rowid = ranked.observation_rowid
+            WHERE ranked.competing_count > 1
+            ORDER BY o.security_id ASC, o.field ASC, o.valid_from ASC, o.available_at ASC, o.observation_id ASC
             """
-        ).fetchall()
+        )
         problems = []
         for (security_id, field, valid_from), group in _group_equal_time_observations(rows).items():
-            if len(group) > 1:
-                values = {_canonical_observation_value(row) for row in group}
-                problems.append({
-                    "security_id": security_id,
-                    "field": field,
-                    "valid_from": valid_from,
-                    "available_at": [row["available_at"] for row in group],
-                    "observation_ids": [row["observation_id"] for row in group],
-                    "values_differ": len(values) > 1,
-                })
+            values = {_canonical_observation_value(row) for row in group}
+            problems.append({
+                "security_id": security_id,
+                "field": field,
+                "valid_from": valid_from,
+                "available_at": [row["available_at"] for row in group],
+                "observation_ids": [row["observation_id"] for row in group],
+                "values_differ": len(values) > 1,
+            })
         return problems
 
     def _assert_exists(
@@ -1014,7 +1023,7 @@ def _observation_from_row(row: sqlite3.Row) -> dict:
     return observation
 
 
-def _group_equal_time_observations(rows: list[sqlite3.Row]) -> dict[tuple[str, str, str], list[sqlite3.Row]]:
+def _group_equal_time_observations(rows: Iterable[sqlite3.Row]) -> dict[tuple[str, str, str], list[sqlite3.Row]]:
     groups: dict[tuple[str, str, str], list[sqlite3.Row]] = {}
     for row in rows:
         key = (row["security_id"], row["field"], row["valid_from"])

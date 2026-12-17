@@ -415,6 +415,17 @@ class UniverseQueryTests(StoreFixture):
 
 
 class EvidencePacketTests(StoreFixture):
+    def test_packet_preserves_the_callers_transaction(self):
+        cutoff = "2026-06-01T00:00:00Z"
+        with self.assertRaisesRegex(RuntimeError, "abort ingestion"):
+            with self.store.transaction():
+                self.ingest_observation("pending", "financial.revenue", 100.0, "2026-05-01T00:00:00Z")
+                packet = self.store.evidence_packet("INE000A01001", cutoff)
+                self.assertEqual([row["observation_id"] for row in packet["observations"]], ["pending"])
+                self.assertTrue(self.store.connection.in_transaction)
+                raise RuntimeError("abort ingestion")
+        self.assertEqual(self.store.evidence_packet("INE000A01001", cutoff)["observations"], [])
+
     def test_backdated_revision_cannot_rewrite_prior_cutoff(self):
         self.ingest_observation("original", "financial.revenue", 100, "2026-01-01T00:00:00Z")
         with self.assertRaises(StoreValidationError) as caught:

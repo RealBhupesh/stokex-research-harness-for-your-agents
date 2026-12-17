@@ -187,6 +187,7 @@
     "templates/thesis-monitor.md",
     "templates/trade-ideas.md",
     "templates/world-exposure-map.md",
+    "tests/bench_packet.py",
     "tests/deal_fixtures.py",
     "tests/fixtures/research-synthesis.json",
     "tests/market_fixtures.py",
