@@ -1,7 +1,8 @@
 # Auditable agent research
 
 The executable synthesis contract accepts research produced by agents or people;
-it does not invent reports or invoke an LLM. Five specialist roles supply findings:
+it does not invent reports or invoke an LLM. To have Claude write the reports, use
+[`stockex committee`](agents.md#research-committee), which submits them to this gate. Five specialist roles supply findings:
 `fundamentals`, `valuation`, `market`, `risk` and `legal_credit`. An independent
 skeptical reviewer must review every finding. Use the existing specialist skills
 to perform the research, then submit the typed records to the deterministic gate.

@@ -31,6 +31,8 @@
 
 “Test model version [version] using this point-in-time dataset. Reject future information and current-survivor universes, use walk-forward windows and realistic costs, preserve an untouched holdout, then complete the backtest and calibration reports.”
 
+“Using the stockex tools, check the latest session's data health, then decide on candidates against my holdings. Show every ENTER with its order and the evidence behind it, and the gate that stopped each WATCH. Do not treat a WATCH as a recommendation.”
+
 ## Local point-in-time store
 
 The first executable release is an offline local SQLite evidence store. It
@@ -50,14 +52,16 @@ authenticity, completeness, suitability or predictive power.
 
 ## Short-term market data
 
-Import NSE end-of-day files, backtest the setups, then scan:
+Import NSE end-of-day files, backtest the setups, then decide:
 
 ```bash
 python -m stockex.cli market-import market.sqlite3 downloads/*.csv
 python -m stockex.cli market-status market.sqlite3
 python -m stockex.cli backtest market.sqlite3 --from 2025-10-01 --to 2026-08-31 --out scorecard.json
-python -m stockex.cli scan market.sqlite3 --as-of 2026-09-22 --capital 500000 --scorecard scorecard.json --format md
+python -m stockex.cli decide market.sqlite3 --as-of 2026-09-22 --cash 500000 --scorecard scorecard.json --events events.csv --format md
 ```
+
+[Decisions](docs/decisions.md) explains the gates and how to include your holdings.
 
 Import one real file of each kind first and check `market-status`. The importers match NSE's published layouts by column name and report missing columns with a line number.
 
@@ -67,4 +71,4 @@ Copy the full `indian-stock-research` folder to your assistant's supported skill
 ## Before the first actual stock run
 Supply horizon, objective, tolerable loss, investable capital and current holdings if sizing is wanted. A broker read-only export or dated CSV is enough for many price checks. Do not provide passwords or session tokens in chat. Free public sources support research, but do not guarantee a complete, timely market-wide screen.
 
-For a full run, use `prompts/deep-stock-research.md`. Validate a completed JSON decision packet with `python3 -m stockex.analytics.decision_packet packet.json`. The scripts operate only on supplied inputs and do not provide a market-data feed.
+For a full run, use `prompts/deep-stock-research.md`. Validate a completed JSON decision packet with `python3 -m stockex.analytics.decision_packet packet.json`. It checks only the inputs you supply.

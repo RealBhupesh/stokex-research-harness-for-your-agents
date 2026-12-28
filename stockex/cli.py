@@ -22,6 +22,8 @@ from .jev.announcements import classify_with_jev
 from .jev.cache import JevCache
 from .jev.client import DEFAULT_MODEL, JevClient, JevError
 from .jev.triage import DEFAULT_CONFIDENCE_FLOOR, triage_packet
+from .demo import run_demo
+from .html_report import decision_html
 from .market.costs import SCHEDULES, cost_report
 from .market.importers import KINDS, MarketImportError, import_market_batch, parse_date
 from .market.health import market_health
@@ -164,7 +166,7 @@ def _parser() -> argparse.ArgumentParser:
                          help="current fall from peak equity as a fraction, e.g. 0.04")
     decider.add_argument("--top", type=int, default=10)
     decider.add_argument("--min-symbols", type=int, default=1)
-    decider.add_argument("--format", choices=("json", "md"), default="json")
+    decider.add_argument("--format", choices=("json", "md", "html"), default="json")
     decider.add_argument("--out", type=Path, help="also write the hash-stamped decision record here")
     decider.add_argument("--cutoff", help="explicit knowledge timestamp for delayed data")
     verify_decision_command = commands.add_parser("decision-verify", help="check a stored decision record's hash")
@@ -185,6 +187,10 @@ def _parser() -> argparse.ArgumentParser:
     costs.add_argument("--sell-days", type=int, default=1, help="days on which you sell; each pays a DP charge")
     costs.add_argument("--dp-charge", type=float, help="your broker's depository charge per scrip per sell day")
     costs.add_argument("--spread-bps", type=float, default=0.0, help="assumed round-trip spread and slippage")
+
+    demo = commands.add_parser("demo", help="run the short-term workflow on generated data, offline")
+    demo.add_argument("--out", required=True, type=Path, help="new directory for the results")
+    demo.add_argument("--seed", type=int, default=11)
 
     committee = commands.add_parser("committee", help="have Claude review frozen evidence as five specialists and a skeptic")
     committee.add_argument("input", type=Path, help="JSON with evidence_packet, or evidence (a store query)")
@@ -373,6 +379,8 @@ def _run(args: argparse.Namespace) -> object:
         return verify_research_bundle(args.directory)
     if args.command == "backup":
         return backup_database(args.database, args.destination)
+    if args.command == "demo":
+        return run_demo(args.out, seed=args.seed)
     if args.command == "committee":
         def factory(model):
             return lambda: reviewer_factory(model=model, effort=args.effort, max_tokens=args.max_tokens)
@@ -488,8 +496,9 @@ def _run_market(args: argparse.Namespace) -> object:
                 live=journal.live_records(connection), known_at=args.cutoff, **_portfolio_inputs(args))
             if args.out:
                 atomic_json(args.out, decision)
-            # Markdown prints the same record, so a blocked run still exits 3.
-            return _Rendered(decision_markdown(decision), decision) if args.format == "md" else decision
+            # Rendered text keeps the record, so a blocked run still exits 3.
+            render = {"md": decision_markdown, "html": decision_html}.get(args.format)
+            return _Rendered(render(decision), decision) if render else decision
         start, end = _check_date(args.start, "--from"), _check_date(args.end, "--to")
         if start > end:
             raise ValueError("--from must not be after --to")

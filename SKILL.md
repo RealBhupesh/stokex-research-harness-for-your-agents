@@ -44,7 +44,7 @@ IC actions: `APPROVE FOR CONSIDERATION`, `APPROVE WITH CONDITIONS`, `RETURN FOR 
 
 Use fresh primary disclosures and timestamped market data. Check which tools work before relying on them. Record publication and availability times, amendments, units, consolidated or standalone basis and source limitations. Treat management, analysts, news, social discussion and notable holders as claims or perception evidence until verified. A famous holder cannot override price, governance, liquidity or mandate gates.
 
-Charts require actual adjusted data and labeled dates. Never fabricate a chart, consensus, investor position, interview or real-time feed. A tool failure is a gap, not negative evidence. Check current SEBI, NSE, BSE, RBI, tax, settlement and surveillance rules at use time.
+Charts require actual adjusted data and labeled dates. Never fabricate a chart, consensus, investor position, interview or real-time feed. A tool failure is a gap, not negative evidence. When `stockex_*` MCP tools are connected, prefer them for imported market data and evidence packets ([agent interfaces](docs/agents.md)). Check current SEBI, NSE, BSE, RBI, tax, settlement and surveillance rules at use time.
 
 ## Required artifacts
 

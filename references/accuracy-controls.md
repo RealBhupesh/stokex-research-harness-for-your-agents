@@ -32,9 +32,11 @@ A setup is `PROVEN` only when all of these hold (scorecard schema 3):
 
 Each scorecard entry lists the lower bound, the confidence used, the number of signal days, the fold results and the reasons it failed. Expect fewer PROVEN setups than before. That is the point.
 
+**Measured false positives.** On 400 generated markets where no rule can have an edge (`generate_market(fair=True)`, 36 stocks, about 130 signal sessions each), 4 produced a `PROVEN` setup. That is 1% of markets, against a 5% design limit. The median run had 47 trades, and small samples make the test stricter. The check says nothing about whether a real setup has an edge, only that luck rarely looks like one.
+
 ## 4. Execution realism
 
-- **Costs.** Round-trip costs are the fee estimate (default 45 bp) plus square-root market impact per side: 100 bp × √(position value ÷ median daily traded value). Larger orders in thinner stocks cost more, and plans whose reward/risk falls below the minimum after impact are rejected.
+- **Costs.** Round-trip costs are 45 bp by default (about 22 bp of statutory charges plus spread and slippage), a flat ₹15.34 depository charge for each of the two planned exits, and square-root market impact per side: 100 bp × √(position value ÷ median daily traded value). Larger orders in thinner stocks cost more, and plans whose reward/risk falls below the minimum after impact are rejected.
 - **Upper circuit.** A stock locked at its upper circuit all session cannot be bought.
 - **Lower circuit.** A position locked at its lower circuit cannot be sold until the next session opens.
 - **Gap risk.** Statistics report the share of gap-stop exits and the average loss beyond the planned stop.
@@ -52,6 +54,10 @@ A transparent logistic regression predicts whether a candidate reaches T1 before
 - **Training.** During a backtest it retrains every 20 sessions on trades that had already closed, so every prediction it is judged on is out of sample.
 - **Proof.** It must pass the same proof as Jev: positive Brier skill against setup base rates, AUC above 0.55, at least 50 judged trades and higher filtered expectancy.
 - **Use in scans.** The final coefficients are stored in the scorecard. In scans, the PROVEN judge with the higher Brier skill (model or Jev) filters and re-ranks candidates; an unproven judge is shown for information only.
+
+## 7. Fast replay
+
+The backtester loads history once and reuses it between corporate actions instead of querying the database for every session. Tests require its reports to equal the session-by-session path exactly, and it falls back to that path if any price row became available late.
 
 ## Limits
 

@@ -1,12 +1,13 @@
 # STOCKEX: project brief
 
-STOCKEX is an evidence-first research system for Indian equities. It is written in standard-library Python and backed by 425 tests.
-It has three engines, one for each way an investment professional works:
+STOCKEX is an evidence-first research system for Indian equities. It is written in standard-library Python and backed by an automated test suite.
+It has four engines:
 
 | Engine | Question it answers | Where |
 | --- | --- | --- |
 | Point-in-time evidence store | "What did we know, and when?" | `stockex/store/` |
 | Short-term research lab | "Has this trading setup actually worked, after costs, out of sample?" | `stockex/market/`, `stockex/signals/`, `stockex/backtest/` |
+| Decision engine | "Should I enter this trade, given my evidence and my book?" | `stockex/decision.py`, `stockex/portfolio/` |
 | Private equity deal engine | "What can we pay for this company, how should it be financed, and what breaks the deal?" | `stockex/deals/` |
 
 This page explains how the project was designed and why. It is the version to read before talking about it.

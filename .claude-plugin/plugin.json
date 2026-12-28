@@ -1,0 +1,7 @@
+{
+  "name": "stockex",
+  "version": "6.0.0-dev.1",
+  "description": "Evidence-first research skills for Indian equities: screening, evidence, valuation, risk, momentum trading, private equity deals and investment committee review",
+  "repository": "https://github.com/RealBhupesh/stokex-research-harness-for-your-agents",
+  "keywords": ["india", "nse", "bse", "equity-research"]
+}

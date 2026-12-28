@@ -40,6 +40,16 @@
 - Jev sees an anonymized state (no symbols, dates, names or absolute prices) so backtests cannot reward memory of history.
 - Jev influences ranking only when a backtest scorecard shows positive Brier skill against setup base rates, AUC above 0.55, at least 50 judged trades and higher filtered expectancy. Otherwise it is information only.
 
+## Version 6.0 one decision and agent interfaces
+
+- Added `stockex decide` because a ranked scan left the hardest step, combining evidence, judges, event risk and existing holdings, to the reader. Gates are ordered and a missing input fails, so an incomplete setup cannot produce an entry.
+- Kept language models out of the trade decision. Jev and the logistic model give probabilities that can be scored out of sample; free-form model opinions cannot be.
+- The LLM committee supplies judgement only. Code assigns identities, checks citations and applies the existing gate, so a persuasive but uncited argument cannot pass.
+- The MCP server is read-only and takes its files at start-up. An agent reading hostile text should have nothing dangerous to call.
+- Wrote the MCP server on the standard library to keep the package free of runtime dependencies. The committee uses the vendor's SDK as an optional extra, because authentication and retries are better maintained there.
+- Moved `scripts/` into `stockex/analytics/`, so the helpers ship with the package under a name that cannot clash. Run them as `python -m stockex.analytics.finance_helpers`.
+- Still excluded: order placement, derivatives recommendations, scraping, and any claim of an edge that has not been measured on the user's data.
+
 ## Version 5.0 short-term setups and market-data signals
 
 - Added short-term and technical setups (`BREAKOUT_52W`, `BASE_BREAKOUT_VCP`, `PULLBACK_UPTREND`, `DELIVERY_ACCUMULATION`, `DEAL_FOLLOW_THROUGH`, `EARNINGS_GAP_DRIFT`, `RS_LEADER_IN_WEAK_TAPE`) and F&O-derived signals (`LONG_BUILDUP`, `SHORT_COVERING`, rollover, ban status). The v2 filter excluded unvalidated technical indicators. That condition is now met: the walk-forward backtester (`python -m stockex.cli backtest`) supplies out-of-sample evidence for each frozen setup definition.
