@@ -4,9 +4,8 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 
-from portfolio_execution import candidate_opportunity_cost, execution_estimate, position_risk_budget
+from stockex.analytics.portfolio_execution import candidate_opportunity_cost, execution_estimate, position_risk_budget
 
 
 class OpportunityCostTests(unittest.TestCase):

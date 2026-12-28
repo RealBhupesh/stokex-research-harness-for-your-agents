@@ -4,10 +4,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-sys.path.insert(0, str(ROOT / "scripts"))
 
 import market_fixtures as fx
-from finance_helpers import size_cash_trade
+from stockex.analytics.finance_helpers import size_cash_trade
 from stockex.signals.fo import bs_price, fo_features, implied_vol, oi_quadrant, option_context
 from stockex.signals.indicators import atr, compute_features, rolling_max, rolling_min, sma
 from stockex.signals.regime import classify_regime
@@ -247,7 +246,8 @@ class RiskPlanTests(unittest.TestCase):
 
     def test_plan_targets_costs_and_size(self):
         plan = build_plan(self.signal(), self.bar,
-                          params={"capital": 1_000_000, "risk_per_trade": 0.01, "impact_coefficient_bps": 0})
+                          params={"capital": 1_000_000, "risk_per_trade": 0.01, "impact_coefficient_bps": 0,
+                                  "fixed_exit_cost": 0})
         self.assertIsInstance(plan, TradePlan)
         self.assertAlmostEqual(plan.risk_per_share, 3.1)
         self.assertEqual((plan.t1, plan.t2), (round(101.1 + 4.65, 2), round(101.1 + 9.3, 2)))
@@ -255,6 +255,17 @@ class RiskPlanTests(unittest.TestCase):
         self.assertAlmostEqual(plan.reward_risk_after_costs, round((9.3 - cost) / (3.1 + cost), 3))
         reference = size_cash_trade(101.1, 98.0, 10_000, 200_000, friction_per_share=cost)
         self.assertEqual(plan.shares, reference["shares"])
+
+    def test_depository_charge_is_spread_over_the_shares(self):
+        base = {"impact_coefficient_bps": 0, "min_reward_risk": 1.0}
+        for capital in (50_000, 1_000_000):
+            free = build_plan(self.signal(), self.bar, params={**base, "capital": capital, "fixed_exit_cost": 0})
+            charged = build_plan(self.signal(), self.bar, params={**base, "capital": capital})
+            extra = charged.round_trip_cost_per_share - free.round_trip_cost_per_share
+            self.assertAlmostEqual(extra * charged.shares, 2 * 15.34, delta=0.1)
+            self.assertLessEqual(charged.planned_loss, capital * 0.01 + 0.01)
+        # A small account pays the same rupees over fewer shares.
+        self.assertEqual(build_plan(self.signal(), self.bar, params={**base, "capital": 3_000}).code, "SIZE_ZERO")
 
     def test_tight_stop_is_widened_and_wide_stop_rejected(self):
         plan = build_plan(self.signal(stop=100.5), self.bar)
@@ -278,7 +289,7 @@ class RiskPlanTests(unittest.TestCase):
                 self.assertEqual(result.code, code)
 
     def test_risk_off_halves_risk_budget(self):
-        params = {"capital": 1_000_000, "risk_per_trade": 0.005, "impact_coefficient_bps": 0}
+        params = {"capital": 1_000_000, "risk_per_trade": 0.005, "impact_coefficient_bps": 0, "fixed_exit_cost": 0}
         on = build_plan(self.signal(), self.bar, params=params)
         off = build_plan(self.signal(), self.bar, regime="RISK_OFF", params=params)
         self.assertEqual(on.size_notes, ["Size limited by risk budget"])

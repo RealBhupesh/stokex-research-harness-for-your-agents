@@ -17,5 +17,4 @@ stockex = "stockex.cli:main"
 version = {attr = "stockex.__version__"}
 
 [tool.setuptools.packages.find]
-include = ["stockex*", "scripts*"]
-namespaces = true
+include = ["stockex*"]

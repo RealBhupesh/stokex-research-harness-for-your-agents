@@ -24,7 +24,7 @@ import hashlib
 import json
 from typing import Any
 
-from scripts.decision_packet import validate_packet
+from .analytics.decision_packet import validate_packet
 
 REQUIRED_ROLES = ("fundamentals", "valuation", "market", "risk", "legal_credit")
 CONTRACT_VERSION = "stockex.research.v1"

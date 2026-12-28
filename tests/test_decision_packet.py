@@ -5,9 +5,8 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 
-from decision_packet import validate_packet
+from stockex.analytics.decision_packet import validate_packet
 
 
 def valid_packet():

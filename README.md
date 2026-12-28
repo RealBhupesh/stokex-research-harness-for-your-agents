@@ -88,13 +88,13 @@ flowchart TD
 - `references/`: gated research rules for evidence, world drivers, attribution, normalization, forecasts, expectations, catalysts, management, relationships, risks, legal-credit, portfolio, execution and calibration.
 - `prompts/deep-stock-research.md`: portable full-research prompt that delays opinion until the evidence, charts, risk register and adversarial review are complete.
 - `templates/`: trade ideas, intake, evidence ledger, financial worksheet, shortlist, recommendation, risk register, market context, portfolio map, prediction record, monitoring, backtest report and decision journal.
-- `scripts/finance_helpers.py`: transparent arithmetic, not a stock picker or a data collector.
-- `scripts/decision_helpers.py`: return, expectations, acceleration, leakage, portfolio risk, market risk, liquidity, calibration and performance diagnostics.
-- `scripts/market_intelligence.py`: benchmark, sector and peer-relative movement plus driver-materiality checks.
-- `scripts/forecasting.py`: operating-driver bridges, estimate revisions, scenarios and guidance calibration.
-- `scripts/decision_packet.py`: point-in-time, provenance, gate, contradiction, legal-credit, sizing and speculative-control validation.
-- `scripts/portfolio_execution.py`: opportunity cost, friction, exit capacity and loss-budget sizing.
-- `scripts/calibration.py`: sourced thesis transitions, forecast error and process diagnostics.
+- `stockex/analytics/finance_helpers.py`: transparent arithmetic, not a stock picker or a data collector.
+- `stockex/analytics/decision_helpers.py`: return, expectations, acceleration, leakage, portfolio risk, market risk, liquidity, calibration and performance diagnostics.
+- `stockex/analytics/market_intelligence.py`: benchmark, sector and peer-relative movement plus driver-materiality checks.
+- `stockex/analytics/forecasting.py`: operating-driver bridges, estimate revisions, scenarios and guidance calibration.
+- `stockex/analytics/decision_packet.py`: point-in-time, provenance, gate, contradiction, legal-credit, sizing and speculative-control validation.
+- `stockex/analytics/portfolio_execution.py`: opportunity cost, friction, exit capacity and loss-budget sizing.
+- `stockex/analytics/calibration.py`: sourced thesis transitions, forecast error and process diagnostics.
 - `schema/decision-packet.schema.json`: machine-readable packet contract.
 - `references/design-decisions.md`: records which proposed features were included, limited or excluded and why.
 

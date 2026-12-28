@@ -54,7 +54,7 @@ A hard stop does not always mean the company is bad. It means the requested deci
 
 ## Quantitative diagnostics
 
-Use matched, adjusted return series and state the frequency, window, end date and benchmark. When relevant calculate annualized volatility, beta, maximum drawdown, downside deviation, historical VaR/CVaR and worst period. Use `scripts/decision_helpers.py market_risk_metrics` for transparent arithmetic. These measures are backward-looking, window-sensitive and can fail during gaps, circuits, illiquidity or regime change.
+Use matched, adjusted return series and state the frequency, window, end date and benchmark. When relevant calculate annualized volatility, beta, maximum drawdown, downside deviation, historical VaR/CVaR and worst period. Use `python3 -m stockex.analytics.decision_helpers market_risk_metrics` for transparent arithmetic. These measures are backward-looking, window-sensitive and can fail during gaps, circuits, illiquidity or regime change.
 
 Estimate exit sessions using position value, average daily traded value and an explicitly approved maximum participation rate. Use `liquidity_exit_days`, then stress lower traded value and wider spreads. Never treat the estimate as an execution guarantee.
 

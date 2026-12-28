@@ -4,9 +4,8 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 
-from forecasting import driver_forecast, estimate_revision, guidance_score, scenario_distribution
+from stockex.analytics.forecasting import driver_forecast, estimate_revision, guidance_score, scenario_distribution
 
 
 class DriverForecastTests(unittest.TestCase):

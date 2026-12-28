@@ -41,11 +41,11 @@ class ManifestTests(unittest.TestCase):
 
     def test_required_v4_files_exist(self):
         required = {
-            "scripts/market_intelligence.py",
-            "scripts/decision_packet.py",
-            "scripts/forecasting.py",
-            "scripts/portfolio_execution.py",
-            "scripts/calibration.py",
+            "stockex/analytics/market_intelligence.py",
+            "stockex/analytics/decision_packet.py",
+            "stockex/analytics/forecasting.py",
+            "stockex/analytics/portfolio_execution.py",
+            "stockex/analytics/calibration.py",
             "schema/decision-packet.schema.json",
             "skills/india-equity-market-intelligence/SKILL.md",
             "skills/india-equity-evidence-room/SKILL.md",
@@ -135,8 +135,6 @@ class ManifestTests(unittest.TestCase):
             "tests/test_store_queries.py",
             "tests/test_store_records.py",
             "tests/test_store_schema.py",
-            "docs/superpowers/plans/2026-09-15-point-in-time-data-foundation.md",
-            "docs/superpowers/specs/2026-09-15-point-in-time-data-foundation-design.md",
         }
         self.assertTrue(required <= shipped_files())
 

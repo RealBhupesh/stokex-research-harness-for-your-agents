@@ -4,9 +4,8 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 
-from calibration import forecast_error, process_score, validate_transition
+from stockex.analytics.calibration import forecast_error, process_score, validate_transition
 
 
 class ThesisTransitionTests(unittest.TestCase):

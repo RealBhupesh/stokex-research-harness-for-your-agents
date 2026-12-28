@@ -50,7 +50,7 @@ Charts require actual adjusted data and labeled dates. Never fabricate a chart, 
 
 For full research complete the mandate, universe log, [evidence packet](templates/evidence-packet.md), [source ledger](templates/source-ledger.md), [world exposure map](templates/world-exposure-map.md), [price attribution](templates/price-move-attribution.md), normalized model, expectations map, catalyst calendar, risk register, valuation, portfolio and execution comparison, [initiating coverage report](templates/initiating-coverage-report.md), [IC memo](templates/investment-committee-memo.md), [prediction record](templates/prediction-record.md) and monitoring record.
 
-Use [the deep-research prompt](prompts/deep-stock-research.md) for a portable full investigation. Use `scripts/decision_packet.py` to validate structure and gate consistency. Calculation helpers are transparent diagnostics and do not collect data or choose stocks.
+Use [the deep-research prompt](prompts/deep-stock-research.md) for a portable full investigation. Use `stockex/analytics/decision_packet.py` to validate structure and gate consistency. Calculation helpers are transparent diagnostics and do not collect data or choose stocks.
 
 ## Final decision standard
 

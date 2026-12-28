@@ -109,9 +109,11 @@ def _effective_day(broadcast_at: str, trading_days: list[str]) -> str | None:
     return trading_days[index] if index < len(trading_days) else None
 
 
-def _announcement_catalysts(connection, features: dict, start: str, as_of: str, *, known_at=None) -> dict:
+def _announcement_catalysts(connection, features: dict, start: str, as_of: str, *, known_at=None,
+                            annotations_until=None) -> dict:
     result: dict = {}
-    for symbol, rows in announcements_between(connection, start, as_of, known_at=known_at).items():
+    for symbol, rows in announcements_between(connection, start, as_of, known_at=known_at,
+                                              annotations_until=annotations_until).items():
         f = features.get(symbol)
         if f is None:
             continue

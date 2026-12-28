@@ -67,4 +67,4 @@ Copy the full `indian-stock-research` folder to your assistant's supported skill
 ## Before the first actual stock run
 Supply horizon, objective, tolerable loss, investable capital and current holdings if sizing is wanted. A broker read-only export or dated CSV is enough for many price checks. Do not provide passwords or session tokens in chat. Free public sources support research, but do not guarantee a complete, timely market-wide screen.
 
-For a full run, use `prompts/deep-stock-research.md`. Validate a completed JSON decision packet with `python3 scripts/decision_packet.py packet.json`. The scripts operate only on supplied inputs and do not provide a market-data feed.
+For a full run, use `prompts/deep-stock-research.md`. Validate a completed JSON decision packet with `python3 -m stockex.analytics.decision_packet packet.json`. The scripts operate only on supplied inputs and do not provide a market-data feed.

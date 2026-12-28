@@ -37,4 +37,4 @@ Examples to evaluate, not required subscriptions: Screener.in for discovery, Tra
 
 Use read-only routes. Do not request trading permissions for research. Keep API secrets in the platform secret store or environment, redact logs, never embed them in Markdown. Rate-limit and cache permitted requests; distinguish cache date from market date. A failed read means unavailable for this run. User-provided CSVs must retain vendor, extraction time and data definitions.
 
-Use `scripts/finance_helpers.py` for position arithmetic and DCF. It does not validate source accuracy, taxes or suitability. Other calculations must be reproducible in the financial worksheet. Do not install unrelated plugins or scrape restricted endpoints to appear more capable.
+Use `stockex/analytics/finance_helpers.py` for position arithmetic and DCF. It does not validate source accuracy, taxes or suitability. Other calculations must be reproducible in the financial worksheet. Do not install unrelated plugins or scrape restricted endpoints to appear more capable.

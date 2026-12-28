@@ -11,8 +11,7 @@ from stockex.deals.valuation import dcf, quartile, wacc
 
 from deal_fixtures import demo_raw, modified, textbook_raw
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
-from finance_helpers import fcff_dcf  # noqa: E402
+from stockex.analytics.finance_helpers import fcff_dcf  # noqa: E402
 
 
 class CaseValidationTests(unittest.TestCase):

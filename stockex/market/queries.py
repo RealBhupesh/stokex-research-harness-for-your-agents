@@ -276,15 +276,24 @@ def sector_maps_by_day(connection, days: list[str]) -> dict[str, dict[str, str]]
     return result
 
 
-def announcements_between(connection, start: str, end: str, *, known_at: str | None = None) -> dict[str, list[dict]]:
+def announcement_annotation_times(connection) -> list[str]:
+    """When each stored model interpretation became known, oldest first."""
+    return [row[0] for row in connection.execute(
+        "SELECT judged_at FROM announcement_classifications ORDER BY judged_at")]
+
+
+def announcements_between(connection, start: str, end: str, *, known_at: str | None = None,
+                          annotations_until: str | None = None) -> dict[str, list[dict]]:
     """Exchange evidence with only model interpretations known by the cutoff.
 
     Raw categories remain available; model labels carry their own provenance and
     are interpretations, never verified exchange categorizations.
+    ``annotations_until`` can hold interpretations to an earlier cutoff than the
+    announcements, for replaying history.
     """
     from ..jev.announcements import announcement_hash
 
-    research_cutoff = cutoff(end, known_at)
+    research_cutoff = annotations_until or cutoff(end, known_at)
     rows = connection.execute(
         "SELECT * FROM announcements WHERE broadcast_at >= ? AND broadcast_at <= ? ORDER BY broadcast_at",
         (f"{start}T00:00:00Z", cutoff(end)),
