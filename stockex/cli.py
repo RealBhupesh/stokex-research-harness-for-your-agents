@@ -10,6 +10,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from .agents.mcp_server import serve
+from .agents.tools import ServerConfig
 from .backtest import build_scorecard, data_fingerprint, load_scorecard, run_backtest
 from .backtest import journal
 from .decision import decide, to_markdown as decision_markdown, verify_decision
@@ -182,6 +184,14 @@ def _parser() -> argparse.ArgumentParser:
     costs.add_argument("--dp-charge", type=float, help="your broker's depository charge per scrip per sell day")
     costs.add_argument("--spread-bps", type=float, default=0.0, help="assumed round-trip spread and slippage")
 
+    mcp = commands.add_parser("mcp", help="serve read-only tools to an AI agent over MCP (stdio)")
+    mcp.add_argument("--market-db", type=Path)
+    mcp.add_argument("--evidence-db", type=Path)
+    mcp.add_argument("--scorecard", type=Path)
+    mcp.add_argument("--holdings", type=Path)
+    mcp.add_argument("--cash", type=float)
+    mcp.add_argument("--events", type=Path)
+
     journal_update = commands.add_parser("journal-update", help="evaluate journal picks with newer data")
     journal_update.add_argument("database", type=Path)
     journal_update.add_argument("--as-of", required=True)
@@ -313,6 +323,19 @@ class _Rendered(str):
         return rendered
 
 
+def _run_mcp(args: argparse.Namespace) -> None:
+    for name in ("market_db", "evidence_db", "scorecard", "holdings", "events"):
+        path = getattr(args, name)
+        if path is not None and not path.is_file():
+            raise ValueError(f"--{name.replace('_', '-')} is not a file: {path}")
+    if args.holdings and args.cash is None:
+        raise ValueError("--cash is required with --holdings")
+    if args.cash is not None and (not math.isfinite(args.cash) or args.cash < 0):
+        raise ValueError("--cash must be a finite non-negative number")
+    serve(ServerConfig(market_db=args.market_db, evidence_db=args.evidence_db, scorecard=args.scorecard,
+                       holdings=args.holdings, cash=args.cash, events=_read_events(args.events) if args.events else None))
+
+
 def _run_deal(args: argparse.Namespace) -> object:
     source = args.case
     if args.store is not None:
@@ -334,6 +357,8 @@ def _run(args: argparse.Namespace) -> object:
         return verify_research_bundle(args.directory)
     if args.command == "backup":
         return backup_database(args.database, args.destination)
+    if args.command == "mcp":
+        return _run_mcp(args)
     if args.command == "costs":
         return cost_report(args.price, args.shares, exit_price=args.exit_price, product=args.product,
                            exchange=args.exchange, sell_days=args.sell_days, dp_per_sell_day=args.dp_charge,
@@ -474,6 +499,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = _parser().parse_args(argv)
         output = _run(args)
+        if output is None:
+            return 0
         print(output if isinstance(output, str) else _json_output(output))
         report = getattr(output, "report", output)
         if isinstance(report, dict) and report.get("status") == "BLOCKED":

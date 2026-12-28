@@ -181,6 +181,26 @@ class PointInTimeStore:
             raise
         return cls(connection, clock or _utc_now)
 
+    @classmethod
+    def open_readonly(cls, path: str | Path) -> "PointInTimeStore":
+        """Open an existing, current store that SQLite itself will refuse to change."""
+        database_path = Path(path).resolve()
+        if not database_path.is_file():
+            raise FileNotFoundError(f"Evidence database does not exist: {database_path}")
+        connection = sqlite3.connect(database_path.as_uri() + "?mode=ro", uri=True)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = 5000")
+            connection.execute("PRAGMA query_only = ON")
+            version = current_schema_version(connection)
+            if version != SCHEMA_VERSION:
+                raise sqlite3.DatabaseError(
+                    f"Evidence schema version is {version}, expected {SCHEMA_VERSION}; run `stockex integrity` to upgrade")
+        except BaseException:
+            connection.close()
+            raise
+        return cls(connection, _utc_now)
+
     def close(self) -> None:
         if not self._closed:
             self.connection.close()

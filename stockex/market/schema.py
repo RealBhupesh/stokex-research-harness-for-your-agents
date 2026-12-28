@@ -4,6 +4,7 @@ These tables are versioned separately from the evidence store. Use separate
 database files: their corporate_actions tables have different contracts.
 """
 
+from pathlib import Path
 import sqlite3
 from ..operations import atomic_transaction
 
@@ -244,6 +245,28 @@ def open_market_db(path) -> sqlite3.Connection:
     connection.execute("PRAGMA busy_timeout = 5000")
     try:
         initialize_market_schema(connection)
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+def open_market_db_readonly(path) -> sqlite3.Connection:
+    """Open an existing market database that SQLite itself will refuse to change."""
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Database does not exist: {path}")
+    connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA query_only = ON")
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_schema_version'").fetchone()
+        version = connection.execute("SELECT MAX(version) FROM market_schema_version").fetchone()[0] if table else None
+        if version != MARKET_SCHEMA_VERSION:
+            raise sqlite3.DatabaseError(
+                f"Market schema version is {version}, expected {MARKET_SCHEMA_VERSION}; run `stockex market-status` to upgrade")
     except BaseException:
         connection.close()
         raise
