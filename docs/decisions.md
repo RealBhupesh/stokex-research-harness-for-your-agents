@@ -57,7 +57,7 @@ These are starting points, not validated optima. VaR and stress figures look bac
 ## Costs
 
 ```bash
-stockex costs --price 1200 --shares 40 --exit-price 1260
+stockex costs 1200 40 --exit 1260
 ```
 
 This itemises STT, stamp duty, exchange and SEBI fees, GST and the depository charge, and gives the break-even exit price. The rates are in [costs.py](../stockex/market/costs.py) with their dates and sources. Charges change, so compare them with your contract note.

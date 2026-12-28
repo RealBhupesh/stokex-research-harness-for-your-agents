@@ -193,6 +193,7 @@ _SECTORS = ("Demo Banks", "Demo IT", "Demo Pharma", "Demo Energy", "Demo Autos",
 def run_demo(output, *, seed: int = 11) -> dict:
     """Generate a market, backtest it, decide on the last session and write the results."""
     output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.mkdir(mode=0o700, exist_ok=False)
     try:
         return _run(output, seed)
