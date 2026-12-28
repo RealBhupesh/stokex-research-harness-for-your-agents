@@ -68,6 +68,14 @@ def _blocked(labels: list[str], blocked_lists) -> list[str]:
     return [label for label in labels if label.split(":", 1)[0] in blocked_lists]
 
 
+def cost_at_size(plan: dict, shares: float, params: dict) -> float:
+    """Round-trip cost per share if the planned trade had ``shares`` instead."""
+    if shares == plan["shares"]:
+        return plan["round_trip_cost_per_share"]
+    impact = plan["impact_bps_per_side"] * math.sqrt(shares / plan["shares"])
+    return plan["entry"] * (params["round_trip_cost_bps"] + 2 * impact) / 10_000 + params["fixed_exit_cost"] / shares
+
+
 def build_plan(signal, bar: dict, *, restrictions: list[str] | None = None, regime: str = "UNKNOWN",
                params: dict | None = None):
     """Return a ``TradePlan`` or a ``Rejection`` for one signal.

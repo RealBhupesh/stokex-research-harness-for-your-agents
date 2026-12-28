@@ -59,7 +59,7 @@ def market(seed, *, symbols=24, days=170):
                                    ("NIFTY 500", name, industry, industry_day))
                 for i in range(120):
                     name, day = rng.choice(names), dates[rng.randrange(80, 168)]
-                    clock, subject = rng.choice(("09:00:00", "14:30:00")), f"Update {i}"
+                    clock, subject = rng.choice(("09:00:00", "13:00:00", "13:00:30", "14:30:00")), f"Update {i}"
                     source = rng.choice((("OTHER", "KEYWORD"), ("RESULTS", "KEYWORD")))
                     db.execute("INSERT INTO announcements VALUES (?,?,?,?,?,?)",
                                (name, f"{day}T{clock}Z", subject, "", *source))

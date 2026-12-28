@@ -105,6 +105,9 @@ class BookTests(unittest.TestCase):
         self.assertGreater(report["open_risk"], 0)
         breached = portfolio_risk(self.db, [Holding("TWICE", 1, 1.0, stop=self.price * 2)], self.day)
         self.assertEqual(breached["positions"][0]["action"], "EXIT_STOP_BREACHED")
+        # A stop already passed must not free the risk budget.
+        self.assertGreater(breached["open_risk"], 0)
+        self.assertIn("STOP_BREACHED", {i["code"] for i in breached["issues"]})
         self.assertEqual(portfolio_risk(self.db, [], self.day, cash=100)["equity"], 100)
 
 
@@ -119,6 +122,15 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual((result["binding"], result["shares"]), (binding, shares))
         sector = PortfolioBudget(equity=1e6, cash=1e6, sector_values={"IT": 343_000}).approve("A", "IT", self.plan)
         self.assertEqual((sector["binding"], sector["shares"]), ("sector limit", 70))
+
+    def test_a_shrunk_order_is_repriced_and_can_be_vetoed(self):
+        budget = PortfolioBudget(equity=1e6, cash=5_025)
+        cost_at = lambda shares: 0.4 + 10 / shares
+        self.assertIn("too dear", budget.approve("A", "IT", self.plan, cost_at=cost_at,
+                                                 veto=lambda shares, cost: "too dear")["reason"])
+        result = budget.approve("A", "IT", self.plan, cost_at=cost_at)
+        self.assertLessEqual(result["shares"] * (100 + cost_at(result["shares"])), 5_025)
+        self.assertAlmostEqual(result["planned_loss"], result["shares"] * (5 + cost_at(result["shares"])), places=2)
 
     def test_refusals_leave_the_budget_unchanged(self):
         budget = PortfolioBudget(equity=1e6, cash=1_000, positions=["HELD"])

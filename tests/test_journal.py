@@ -78,6 +78,9 @@ class JournalTests(unittest.TestCase):
                    "r_multiple": 1.2, "return_pct": 1, "t1_hit": True, "sessions_held": 1,
                    "exit_reason": "T2"}
         self.db.execute("UPDATE journal SET outcome_json = ?", (json.dumps(outcome),))
+        # A decision for an earlier session must not see a trade that had not closed yet.
+        self.assertEqual(journal.live_records(self.db, through="2026-06-02"), {})
+        self.assertEqual(journal.live_records(self.db, through="2026-06-03")["BREAKOUT_52W"]["trades"], 1)
         self.assertEqual(len(journal.closed_trades(self.db)), 1)
         self.assertEqual(journal.report(self.db)["record_origins"], {"FORWARD": 1})
         self.db.execute("UPDATE journal SET recorded_at = '2026-06-02T11:00:00Z'")

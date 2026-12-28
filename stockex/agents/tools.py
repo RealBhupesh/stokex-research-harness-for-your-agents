@@ -38,6 +38,7 @@ class ServerConfig:
     holdings: Path | None = None
     cash: float | None = None
     events: dict | None = None
+    events_through: str | None = None
 
 
 class ToolError(Exception):
@@ -105,21 +106,29 @@ def _setups(config, args):
 
 
 def _scan(config, args):
+    as_of, known_at = _session(args["as_of"]), args.get("cutoff")
     with _market(config) as db:
-        report = scan(db, _session(args["as_of"]), setups=args.get("setups"), top=args.get("top", 5),
-                      scorecard=_scorecard(config), events=config.events, live=live_records(db),
-                      known_at=args.get("cutoff"))
+        equity = config.cash
+        if config.holdings:
+            book = portfolio_risk(db, load_holdings(config.holdings), as_of, cash=config.cash or 0.0, known_at=known_at)
+            equity = book["equity"] if book["status"] != "BLOCKED" else None
+        # Without a known account, plans are returned unsized.
+        report = scan(db, as_of, setups=args.get("setups"), top=args.get("top", 5), scorecard=_scorecard(config),
+                      events=config.events, live=live_records(db, through=as_of), known_at=known_at,
+                      risk_params={"capital": equity or None})
     report["rejected"] = _trimmed_rejections(report["rejected"])
     return report
 
 
 def _decide(config, args):
+    as_of = _session(args["as_of"])
     with _market(config) as db:
-        report = decide(db, _session(args["as_of"]), setups=args.get("setups"), top=args.get("top", 5),
-                        scorecard=_scorecard(config), events=config.events, cash=config.cash,
+        report = decide(db, as_of, setups=args.get("setups"), top=args.get("top", 5),
+                        scorecard=_scorecard(config), events=config.events, events_through=config.events_through, cash=config.cash,
                         holdings=load_holdings(config.holdings) if config.holdings else None,
-                        account_drawdown=args.get("account_drawdown", 0.0), min_symbols=args.get("min_symbols", 1),
-                        live=live_records(db), known_at=args.get("cutoff"))
+                        account_drawdown=args.get("account_drawdown"), min_symbols=args.get("min_symbols", 1),
+                        live=live_records(db, through=as_of),
+                        known_at=args.get("cutoff"))
     if "avoided" in report:
         report["avoided"] = _trimmed_rejections(report["avoided"])
         report["note"] = "avoided is summarised here; decision_sha256 covers the full record from `stockex decide`."
@@ -190,7 +199,8 @@ TOOLS = {tool.name: tool for tool in (
          "passed every gate; never present WATCH as a recommendation. No order is placed.",
          _object({"as_of": _DATE, "top": _TOP, "setups": _SETUP_NAMES, "cutoff": _CUTOFF,
                   "account_drawdown": {"type": "number", "minimum": 0, "maximum": 0.99,
-                                       "description": "Current fall from peak equity, e.g. 0.04"},
+                                       "description": "The account's current fall from peak equity, e.g. 0.04. Ask the "
+                                                      "user; without it nothing can be ENTER"},
                   "min_symbols": {"type": "integer", "minimum": 1, "maximum": 10000}}, ["as_of"]), _decide),
     Tool("stockex_scan", "Scan for setups",
          "Rank stocks matching the coded setups, with entry, stop, targets and size. This is a wider list than "

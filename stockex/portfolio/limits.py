@@ -43,42 +43,56 @@ class PortfolioBudget:
         self.symbols = set(positions)
         self.sector_values = dict(sector_values or {})
 
-    def approve(self, symbol: str, sector: str | None, plan: dict) -> dict:
-        """Shares allowed for a planned order, with the limit that bound it."""
+    def approve(self, symbol: str, sector: str | None, plan: dict, *, cost_at=None, veto=None) -> dict:
+        """Shares allowed for a planned order, with the limit that bound it.
+
+        ``cost_at(shares)`` re-prices a shrunk order, because fixed charges weigh more on
+        fewer shares. ``veto(shares, cost)`` may return a reason to refuse the final size.
+        """
+        # Stocks without a known sector share one bucket, so missing data cannot lift the limit.
+        sector = sector or "UNKNOWN"
         def refuse(reason):
             return {"approved": False, "shares": 0, "reason": reason, "binding": None}
 
         planned = plan.get("shares") or 0
         entry, stop, cost = plan["entry"], plan["stop"], plan["round_trip_cost_per_share"]
-        loss = entry - stop + cost
-        if planned < 1 or loss <= 0:
+        cost_at = cost_at or (lambda shares: cost)
+        if planned < 1 or entry <= stop:
             return refuse("The plan has no executable size")
         if symbol in self.symbols:
             return refuse("Already held; averaging into a position is not allowed")
         if len(self.symbols) >= self.limits["max_positions"]:
             return refuse(f"Already at {self.limits['max_positions']:g} positions")
-        room = {
-            "planned size": planned,
-            "cash": math.floor(self.cash / (entry + cost)),
-            "open-risk limit": math.floor((self.limits["max_open_risk_pct"] * self.equity - self.open_risk) / loss),
-            "position limit": math.floor(self.limits["max_position_pct"] * self.equity / entry),
-        }
-        if sector is not None:
-            used = self.sector_values.get(sector, 0.0)
-            room["sector limit"] = math.floor((self.limits["max_sector_pct"] * self.equity - used) / entry)
-        binding = min(room, key=room.get)
-        shares = max(0, room[binding])
-        if shares < 1:
-            return refuse(f"No room left under the {binding}")
-        # Below this the fixed depository charge would invalidate the plan's cost and reward/risk.
-        if shares * 4 < planned:
-            return refuse(f"Less than a quarter of the plan fits under the {binding}")
+        risk_room = self.limits["max_open_risk_pct"] * self.equity - self.open_risk
+        used = self.sector_values.get(sector, 0.0)
+        shares, binding = planned, "planned size"
+        while True:  # Each pass can only lower ``shares``, so this ends.
+            cost = cost_at(shares)
+            loss = entry - stop + cost
+            room = {
+                "planned size": shares,
+                "cash": math.floor(self.cash / (entry + cost)),
+                "open-risk limit": math.floor(risk_room / loss),
+                "position limit": math.floor(self.limits["max_position_pct"] * self.equity / entry),
+                f"{sector} sector limit" if sector == "UNKNOWN" else "sector limit":
+                    math.floor((self.limits["max_sector_pct"] * self.equity - used) / entry),
+            }
+            tightest = min(room, key=room.get)
+            if room[tightest] >= shares:
+                break
+            shares, binding = room[tightest], tightest
+            if shares < 1:
+                return refuse(f"No room left under the {binding}")
+            if shares * 4 < planned:
+                return refuse(f"Less than a quarter of the plan fits under the {binding}")
+        reason = veto(shares, cost) if veto else None
+        if reason:
+            return refuse(reason + ("" if binding == "planned size" else f" (size bound by {binding})"))
         self.symbols.add(symbol)
         self.cash -= shares * (entry + cost)
         self.open_risk += shares * loss
-        if sector is not None:
-            self.sector_values[sector] = self.sector_values.get(sector, 0.0) + shares * entry
-        return {"approved": True, "shares": shares, "position_value": round(shares * entry, 2),
+        self.sector_values[sector] = used + shares * entry
+        return {"approved": True, "shares": shares, "cost_per_share": round(cost, 4), "position_value": round(shares * entry, 2),
                 "planned_loss": round(shares * loss, 2), "binding": binding,
                 "reason": f"{shares} of {planned} planned shares"}
 

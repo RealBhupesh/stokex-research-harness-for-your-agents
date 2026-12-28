@@ -9,7 +9,8 @@ fetches from the network):
 - ``bulk`` / ``block``: bulk and block deal CSVs.
 - ``fo-ban``: ``fo_secban_DDMMYYYY.csv`` F&O ban list.
 - ``restrictions``: ``list,symbol,stage,from_date,to_date`` rows for
-  ASM/GSM or other lists the user maintains.
+  ASM/GSM or other lists the user maintains. A row with symbol ``*`` records that
+  the whole list was checked on ``from_date``, even if nothing on it changed.
 - ``corp-actions``: NSE corporate actions (splits, bonuses, consolidations
   become price-adjustment factors; other purposes are counted and skipped).
 - ``index-members``: index constituent lists such as ``ind_nifty500list.csv``

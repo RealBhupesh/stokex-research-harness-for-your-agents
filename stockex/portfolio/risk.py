@@ -114,12 +114,16 @@ def assess_book(connection, holdings: list[Holding], as_of: str, *, cash: float 
         if stop is None:
             # No stop recorded: assume a wide one so the position still uses risk budget.
             stop, basis = (max(0.0, price - ASSUMED_STOP_ATR * atr), "ASSUMED_3_ATR") if atr else (0.0, "ASSUMED_TOTAL_LOSS")
+        # Past its stop, a position is still exposed. Counting it as riskless would free budget for new trades.
+        breached = price <= stop
+        at_risk = (min(price, ASSUMED_STOP_ATR * atr) if atr else price) if breached else price - stop
         value = holding.quantity * price
         positions.append({
             "symbol": holding.symbol, "quantity": holding.quantity, "average_price": holding.average_price,
             "price": price, "value": round(value, 2), "unrealised_pnl": round(holding.quantity * (price - holding.average_price), 2),
             "sector": sectors.get(holding.symbol), "stop": round(stop, 2), "stop_basis": basis,
-            "open_risk": round(holding.quantity * max(0.0, price - stop), 2),
+            "open_risk": round(holding.quantity * at_risk, 2),
+            "open_risk_basis": "BREACHED_STOP_3_ATR" if breached and atr else "BREACHED_STOP_TOTAL_LOSS" if breached else basis,
             "beta": _beta(returns[holding.symbol], market),
             "days_to_exit": None if not median_value else round(value / (median_value * EXIT_PARTICIPATION), 2),
             "restrictions": restrictions.get(holding.symbol, []),
@@ -148,6 +152,10 @@ def assess_book(connection, holdings: list[Holding], as_of: str, *, cash: float 
     if sector_values.get("UNKNOWN"):
         issue("SECTOR_UNKNOWN", "WARN", "Sector limits cannot see holdings without a sector",
               symbols=[p["symbol"] for p in positions if p["sector"] is None])
+    breached = [p["symbol"] for p in positions if p["open_risk_basis"].startswith("BREACHED")]
+    if breached:
+        issue("STOP_BREACHED", "WARN", "The close is at or below the stop; open risk assumes a further 3 ATR fall",
+              symbols=breached)
     no_stop = [p["symbol"] for p in positions if p["stop_basis"] != "SUPPLIED"]
     if no_stop:
         issue("STOP_NOT_SUPPLIED", "WARN", "Open risk uses an assumed stop for these holdings", symbols=no_stop)

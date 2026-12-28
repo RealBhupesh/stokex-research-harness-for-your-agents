@@ -58,7 +58,7 @@ Import NSE end-of-day files, backtest the setups, then decide:
 python -m stockex.cli market-import market.sqlite3 downloads/*.csv
 python -m stockex.cli market-status market.sqlite3
 python -m stockex.cli backtest market.sqlite3 --from 2025-10-01 --to 2026-08-31 --out scorecard.json
-python -m stockex.cli decide market.sqlite3 --as-of 2026-09-22 --cash 500000 --scorecard scorecard.json --events events.csv --format md
+python -m stockex.cli decide market.sqlite3 --as-of 2026-09-22 --cash 500000 --scorecard scorecard.json --events events.csv --events-through 2026-10-31 --account-drawdown 0 --format md
 ```
 
 [Decisions](docs/decisions.md) explains the gates and how to include your holdings.

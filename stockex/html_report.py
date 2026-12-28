@@ -97,6 +97,7 @@ def _body(report: dict) -> list[str]:
              ("Planned loss", True), ("Exit after", True)],
             [[d["symbol"], o["shares"], f"{o['trigger']:,.2f}", f"{o['stop']:,.2f}", f"{o['t1']:,.2f}", f"{o['t2']:,.2f}",
               _rupees(o["planned_loss"]), f"{o['time_stop_sessions']} sessions"] for d, o in zip(entries, orders)])]
+    parts += [f"<p>{escape(item)}</p>" for item in report["warnings"]]
     parts.append("<h2>Candidates</h2>")
     parts += [_candidate(d) for d in report["decisions"]] or ["<p>No stock matched a setup.</p>"]
     if book["positions"]:

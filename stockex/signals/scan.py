@@ -2,8 +2,9 @@
 
 from bisect import bisect_left
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import math
+import re
 
 from ..jev.candidates import CANDIDATE_QUESTION_BANK_VERSION, JudgeBudget, candidate_state, judge_state
 from ..market.corporate import CATALYST_CATEGORIES
@@ -103,7 +104,7 @@ def _effective_day(broadcast_at: str, trading_days: list[str]) -> str | None:
     local = datetime.fromisoformat(broadcast_at.replace("Z", "+00:00")).astimezone(
         timezone(timedelta(hours=5, minutes=30)))
     day = local.date()
-    if (local.hour, local.minute) > (18, 30):
+    if local.time() > time(18, 30):
         day += timedelta(days=1)
     index = bisect_left(trading_days, day.isoformat())
     return trading_days[index] if index < len(trading_days) else None
@@ -500,6 +501,11 @@ def _judge_cell(candidate: dict) -> str:
     return "; ".join(parts) or "-"
 
 
+def markdown_text(value) -> str:
+    """Imported text as one harmless line, so it cannot add headings, links or table cells."""
+    return re.sub(r"([\\`*\[\]<>|#])", r"\\\1", " ".join(str(value).split()))
+
+
 def to_markdown(report: dict) -> str:
     regime = report["regime"]
     lines = [
@@ -522,7 +528,7 @@ def to_markdown(report: dict) -> str:
     for c in report["candidates"]:
         plan, track = c["plan"], c["track_record"]
         catalyst = "-" if not c["catalyst"] else (
-            f"{c['catalyst']['type']} {c['catalyst']['date']}" + ("" if c["catalyst"]["verified"] else " (verify)")
+            f"{markdown_text(c['catalyst']['type'])} {c['catalyst']['date']}" + ("" if c["catalyst"]["verified"] else " (verify)")
         )
         signals = ", ".join(f"{k}={_short(v)}" for k, v in list(c["evidence"].items())[:3])
         if c["fo"]:
@@ -535,7 +541,7 @@ def to_markdown(report: dict) -> str:
         if live and live.get("trades"):
             record += f"; live {live['trades']} trades, {live['expectancy_r']:+.2f}R"
         lines.append(
-            f"| {c['rank']} | {c['symbol']} | {c['setup']} | {catalyst} | {signals} | {plan['entry']:.2f} | "
+            f"| {c['rank']} | {markdown_text(c['symbol'])} | {c['setup']} | {catalyst} | {signals} | {plan['entry']:.2f} | "
             f"{plan['stop']:.2f} | {plan['t1']:.2f} | {plan['t2']:.2f} | {plan['reward_risk_after_costs']:.2f} | "
             f"{plan['time_stop_sessions']} sessions | {qty} | {record} | {_judge_cell(c)} |"
         )
@@ -544,6 +550,6 @@ def to_markdown(report: dict) -> str:
     if report["rejected"]:
         lines += ["", "## Blocked or rejected", ""]
         for item in report["rejected"][:25]:
-            lines.append(f"- {item['symbol']} ({', '.join(item['setups'])}): {item['code']}, {item['message']}")
+            lines.append(f"- {markdown_text(item['symbol'])} ({', '.join(item['setups'])}): {item['code']}, {markdown_text(item['message'])}")
     lines += ["", f"_{report['advisory']}_", ""]
     return "\n".join(lines)

@@ -162,8 +162,9 @@ def _parser() -> argparse.ArgumentParser:
     _strategy_arguments(decider)
     decider.add_argument("--scorecard", type=Path, help="scorecard JSON from the backtest command")
     _portfolio_arguments(decider)
-    decider.add_argument("--account-drawdown", type=float, default=0.0,
-                         help="current fall from peak equity as a fraction, e.g. 0.04")
+    decider.add_argument("--account-drawdown", type=float,
+                         help="current fall from peak equity as a fraction, e.g. 0.04, or 0 at a new high")
+    decider.add_argument("--events-through", help="date through which the --events file lists every results date")
     decider.add_argument("--top", type=int, default=10)
     decider.add_argument("--min-symbols", type=int, default=1)
     decider.add_argument("--format", choices=("json", "md", "html"), default="json")
@@ -208,6 +209,7 @@ def _parser() -> argparse.ArgumentParser:
     mcp.add_argument("--holdings", type=Path)
     mcp.add_argument("--cash", type=float)
     mcp.add_argument("--events", type=Path)
+    mcp.add_argument("--events-through", help="date through which the --events file lists every results date")
 
     journal_update = commands.add_parser("journal-update", help="evaluate journal picks with newer data")
     journal_update.add_argument("database", type=Path)
@@ -284,8 +286,21 @@ def _read_events(path: Path | None) -> dict:
                 raise ValueError(f"{path}:{line_number}: events need symbol,date,type columns") from error
             except Exception as error:
                 raise ValueError(f"{path}:{line_number}: {error}") from error
-            events.setdefault(symbol, {})[day] = kind
+            # One line of bounded text; two events on one day are both kept.
+            kind = " ".join(kind.split())[:80]
+            if not symbol or not kind:
+                raise ValueError(f"{path}:{line_number}: symbol and type must not be empty")
+            known = events.setdefault(symbol, {}).get(day)
+            events[symbol][day] = kind if known is None or known == kind else f"{known}; {kind}"
     return events
+
+
+def _events_through(args) -> str | None:
+    if args.events_through is None:
+        return None
+    if args.events is None:
+        raise ValueError("--events-through needs --events")
+    return _check_date(args.events_through, "--events-through")
 
 
 def _check_date(value: str, flag: str) -> str:
@@ -355,7 +370,8 @@ def _run_mcp(args: argparse.Namespace) -> None:
     if args.cash is not None and (not math.isfinite(args.cash) or args.cash < 0):
         raise ValueError("--cash must be a finite non-negative number")
     serve(ServerConfig(market_db=args.market_db, evidence_db=args.evidence_db, scorecard=args.scorecard,
-                       holdings=args.holdings, cash=args.cash, events=_read_events(args.events) if args.events else None))
+                       holdings=args.holdings, cash=args.cash, events=_read_events(args.events) if args.events else None,
+                       events_through=_events_through(args)))
 
 
 def _run_deal(args: argparse.Namespace) -> object:
@@ -481,7 +497,7 @@ def _run_market(args: argparse.Namespace) -> object:
             report = scan(connection, as_of, setups=args.setups, risk_params=_risk_params(args),
                           scorecard=scorecard, events=events, top=args.top,
                           jev_client=jev_client, jev_cache=jev_cache,
-                          live=journal.live_records(connection), known_at=args.cutoff)
+                          live=journal.live_records(connection, through=args.as_of), known_at=args.cutoff)
             if args.journal:
                 report["journal_recorded"] = journal.record_scan(connection, report)
             if health:
@@ -492,8 +508,9 @@ def _run_market(args: argparse.Namespace) -> object:
                 connection, _check_date(args.as_of, "--as-of"), setups=args.setups, risk_params=_risk_params(args),
                 scorecard=load_scorecard(args.scorecard) if args.scorecard else None,
                 events=events if args.events else None, top=args.top, min_symbols=args.min_symbols,
-                account_drawdown=args.account_drawdown, jev_client=jev_client, jev_cache=jev_cache,
-                live=journal.live_records(connection), known_at=args.cutoff, **_portfolio_inputs(args))
+                account_drawdown=args.account_drawdown, events_through=_events_through(args),
+                jev_client=jev_client, jev_cache=jev_cache,
+                live=journal.live_records(connection, through=args.as_of), known_at=args.cutoff, **_portfolio_inputs(args))
             if args.out:
                 atomic_json(args.out, decision)
             # Rendered text keeps the record, so a blocked run still exits 3.

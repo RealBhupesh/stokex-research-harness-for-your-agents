@@ -180,10 +180,16 @@ def closed_trades(connection, *, forward_only: bool = True) -> list[dict]:
     return trades
 
 
-def live_records(connection) -> dict:
-    """Live (journal) statistics per setup, for display next to the backtest record."""
+def live_records(connection, *, through: str | None = None) -> dict:
+    """Live (journal) statistics per setup, for display next to the backtest record.
+
+    ``through`` keeps only trades that had closed by that session, so a decision for an
+    earlier date cannot see later results.
+    """
     by_setup: dict = {}
     for trade in closed_trades(connection):
+        if through is not None and trade["exit_date"] > through:
+            continue
         by_setup.setdefault(trade["setup"], []).append(trade)
     return {setup: _stats(trades) for setup, trades in by_setup.items()}
 

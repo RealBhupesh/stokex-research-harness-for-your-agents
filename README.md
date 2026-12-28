@@ -86,7 +86,7 @@ flowchart LR
 4. Decide on the latest session. `events.csv` holds `symbol,date,type` rows for upcoming results:
 
    ```bash
-   stockex decide market.sqlite3 --as-of 2026-09-22 --cash 500000 --scorecard scorecard.json --events events.csv --min-symbols 100 --format md
+   stockex decide market.sqlite3 --as-of 2026-09-22 --cash 500000 --scorecard scorecard.json --events events.csv --events-through 2026-10-31 --account-drawdown 0 --min-symbols 100 --format md
    ```
 
 5. Record picks before their outcome is known, then score them as sessions pass. This is the real test of a setup:

@@ -115,6 +115,12 @@ class CommitteeTests(unittest.TestCase):
             self.run_with(reviewer)
         self.assertEqual(self.run_with(reviewer, "dry", dry_run=True)["status"], "READY")
         self.assertEqual(reviewer.calls, [])
+        # A missing parent folder is created; an unusable one stops the run before any call.
+        (self.root / "a-file").write_text("")
+        with self.assertRaises(OSError):
+            self.run_with(reviewer, "a-file/run")
+        self.assertEqual(reviewer.calls, [])
+        self.assertEqual(self.run_with(FakeReviewer(), "new/folder/run")["status"], "PASS")
         fatal = FakeReviewer(lambda task: LLMError("ANTHROPIC_CREDENTIALS", "no", fatal=True))
         with self.assertRaises(LLMError):
             self.run_with(fatal, "fatal")

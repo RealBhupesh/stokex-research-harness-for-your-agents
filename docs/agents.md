@@ -15,8 +15,10 @@ There are three ways in. All of them are research only: nothing here can place a
 For Claude Code:
 
 ```bash
-claude mcp add stockex -- stockex mcp --market-db /data/market.sqlite3 --scorecard /data/scorecard.json --events /data/events.csv --holdings /data/holdings.csv --cash 250000
+claude mcp add stockex -- stockex mcp --market-db /data/market.sqlite3 --scorecard /data/scorecard.json --events /data/events.csv --events-through 2026-10-31 --holdings /data/holdings.csv --cash 250000
 ```
+
+`stockex_scan` returns share counts only when the server knows your account (`--cash`, and `--holdings` if you have any). `stockex_decide` also needs the account's current drawdown, which the agent should ask you for. Restart the server when the event calendar or cash changes.
 
 For clients that use a JSON file:
 

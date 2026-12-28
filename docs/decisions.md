@@ -6,10 +6,15 @@
 - `WATCH`: at least one gate failed. The record names each one.
 - `AVOID`: a scan rule rejected the stock, for example an ASM listing or poor reward for the risk.
 
-A missing input fails its gate. Without a scorecard, an event calendar and a recent surveillance list, nothing can be `ENTER`.
+A missing input fails its gate. Nothing can be `ENTER` without all of these:
+
+- a scorecard (`--scorecard`);
+- an event calendar and the date it is complete through (`--events`, `--events-through`);
+- ASM and GSM lists imported or checked in the last 10 days;
+- your cash or capital, and the account's current fall from its peak (`--account-drawdown`, 0 at a new high).
 
 ```bash
-stockex decide market.sqlite3 --as-of 2026-09-22 --scorecard scorecard.json --events events.csv --holdings holdings.csv --cash 250000 --format html > decision.html
+stockex decide market.sqlite3 --as-of 2026-09-22 --scorecard scorecard.json --events events.csv --events-through 2026-10-31 --holdings holdings.csv --cash 250000 --account-drawdown 0.03 --format html > decision.html
 ```
 
 `--format` also takes `md` and `json`. The HTML page is self-contained, with no scripts or network requests.
@@ -23,12 +28,22 @@ stockex decide market.sqlite3 --as-of 2026-09-22 --scorecard scorecard.json --ev
 | `JUDGES` | A `PROVEN` judge gave a usable opinion. Informational while no judge is `PROVEN` |
 | `REGIME` | The market regime is known. `RISK_OFF` halves the risk budget |
 | `CATALYST` | No catalyst is claimed, or the claimed one is verified |
-| `EVENT_RISK` | No listed results or board meeting falls in the holding period |
-| `SURVEILLANCE` | A surveillance or ban list no more than 10 days old was imported |
-| `ACCOUNT` | The account is less than 10% below its peak (`--account-drawdown`) |
-| `PORTFOLIO` | The position fits every portfolio limit |
+| `EVENT_RISK` | No listed results or board meeting falls in the holding period, and the calendar covers all of it |
+| `SURVEILLANCE` | The ASM and GSM lists are each no more than 10 days old. An F&O ban list alone is not enough |
+| `ACCOUNT` | Equity and drawdown were supplied, and the account is less than 10% below its peak |
+| `PORTFOLIO` | The position fits every portfolio limit, and at its final size still meets the minimum reward/risk and keeps a positive edge after costs |
 
 Before any of these, the session's data must pass `market-health`, and every holding must have a price. Otherwise the run is `BLOCKED` with exit code 3.
+
+**Surveillance lists.** Import a CSV with `list,symbol,stage,from_date,to_date`. When you check a list and nothing on it changed, or it is empty, record that with a dated `*` row:
+
+```text
+list,symbol,stage,from_date,to_date
+ASM,EXAMPLE,1,2026-09-22,
+GSM,*,,2026-09-22,2026-09-22
+```
+
+**Account size.** A scorecard is measured at one account size. A smaller account pays the flat depository charge on fewer shares, so the decision subtracts that extra cost from the proven edge and refuses the trade if nothing is left.
 
 **Judges.** Jev (TypeSafe AI's System One decision model, `--jev`) and the walk-forward logistic model are measured in the backtest. Neither affects a decision until its probabilities beat the setup's base rate out of sample. No language model takes part.
 
@@ -42,15 +57,15 @@ Before any of these, the session's data must pass `market-health`, and every hol
 stockex portfolio-risk market.sqlite3 --as-of 2026-09-22 --holdings holdings.csv --cash 250000
 ```
 
-The report covers open risk to stops, position and sector weights, beta, one-day 95% and 99% VaR and expected shortfall, stress losses, days to exit, and an action for each holding. A holding without a stop is assumed to have one three ATRs away, and the report says so.
+The report covers open risk to stops, position and sector weights, beta, one-day 95% and 99% VaR and expected shortfall, stress losses, days to exit, and an action for each holding. A holding without a stop is assumed to have one three ATRs away. One that already closed below its stop counts as a further three ATRs of risk until you exit it. The report says so in both cases.
 
 | Default limit | Value |
 | --- | --- |
 | Open risk | 6% of equity |
 | One position | 20% |
-| One sector | 35% |
+| One sector | 35%; stocks with no known sector share one limit |
 | Positions | 10 |
-| Correlation with a holding | 0.80 |
+| Correlation with a holding | 0.80; refused if it cannot be measured |
 
 These are starting points, not validated optima. VaR and stress figures look backward, and a gap or locked circuit can lose more than a stop implies.
 

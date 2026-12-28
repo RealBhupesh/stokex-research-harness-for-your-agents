@@ -40,7 +40,7 @@ python -m stockex.cli scan DATABASE --as-of YYYY-MM-DD --capital N --risk-per-tr
 Then run the decision engine, which adds event risk, surveillance freshness, the user's holdings and portfolio limits:
 
 ```text
-python -m stockex.cli decide DATABASE --as-of YYYY-MM-DD --scorecard scorecard.json --events events.csv --holdings holdings.csv --cash N --format md
+python -m stockex.cli decide DATABASE --as-of YYYY-MM-DD --scorecard scorecard.json --events events.csv --events-through YYYY-MM-DD --holdings holdings.csv --cash N --account-drawdown N --format md
 ```
 
 Only `ENTER` passed every gate. Present `WATCH` with its failed gates, never as a pick. If the `stockex_*` MCP tools are connected, use `stockex_decide` instead ([decisions](../../docs/decisions.md)).

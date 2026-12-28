@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
+import tempfile
 
 from ..research import REQUIRED_ROLES, synthesize_research
 from ..research_run import freeze_bundle, load_research_input
@@ -198,6 +199,10 @@ def run_committee(source, output, *, reviewer_factory, skeptic_factory=None, dry
     if dry_run:
         return {"status": "READY", "calls_made": 0, **plan, "message": "The evidence passes preflight; no model was called"}
 
+    # Prove the bundle can be written before paying for it.
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".stockex-write-check-"):
+        pass
     reviewer = reviewer_factory()
     skeptic = skeptic_factory() if skeptic_factory else reviewer
     sources = {item["id"]: item["source_id"] for item in packet["observations"]}

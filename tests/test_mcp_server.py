@@ -16,6 +16,7 @@ from stockex.agents.tools import TOOLS, ServerConfig, validate
 from stockex.market.importers import import_market_batch
 from stockex.market.queries import trading_dates
 from stockex.market.schema import open_market_db, open_market_db_readonly
+from stockex.signals.scan import scan
 from stockex.store.database import PointInTimeStore
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -101,6 +102,24 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call("stockex_decide", {"as_of": self.day})["structuredContent"]["counts"]["ENTER"], 0)
         history = self.call("stockex_price_history", {"symbol": "sym03", "as_of": self.day, "sessions": 5})
         self.assertEqual(len(history["structuredContent"]["rows"]), 5)
+
+    def test_sizes_come_from_the_configured_account(self):
+        def shares(config):
+            result = self.call("stockex_scan", {"as_of": day, "top": 10}, server=Server(config))
+            return [c["plan"]["shares"] for c in result["structuredContent"]["candidates"]]
+        with contextlib.closing(open_market_db_readonly(self.market)) as db:
+            day = next(d for d in reversed(trading_dates(db, "2000-01-01", "2100-01-01"))
+                       if scan(db, d, top=10, risk_params={"capital": 50_000.0})["candidates"])
+        unsized = shares(ServerConfig(market_db=self.market))
+        self.assertTrue(unsized)
+        self.assertEqual(set(unsized), {None})
+        with contextlib.closing(open_market_db_readonly(self.market)) as db:
+            for cash in (50_000.0, 1_000_000.0):
+                expected = scan(db, day, top=10, risk_params={"capital": cash})["candidates"]
+                self.assertEqual(shares(ServerConfig(market_db=self.market, cash=cash)),
+                                 [c["plan"]["shares"] for c in expected])
+        blockers = self.call("stockex_decide", {"as_of": day})["structuredContent"]["decisions"][0]["blockers"]
+        self.assertTrue(any("ACCOUNT: Not supplied" in b for b in blockers))
 
     def test_tool_failures_are_reported_without_paths(self):
         cases = [("stockex_scan", {}), ("stockex_scan", {"as_of": "2026-13-45"}), ("stockex_scan", {"as_of": self.day, "top": 0}),
