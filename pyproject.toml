@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+agents = ["anthropic>=2.25,<3"]
+
 [project.scripts]
 stockex = "stockex.cli:main"
 

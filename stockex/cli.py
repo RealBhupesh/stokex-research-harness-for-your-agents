@@ -10,6 +10,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from .agents.committee import run_committee
+from .agents.llm import DEFAULT_MODEL as COMMITTEE_MODEL, EFFORTS, ClaudeReviewer, LLMError
 from .agents.mcp_server import serve
 from .agents.tools import ServerConfig
 from .backtest import build_scorecard, data_fingerprint, load_scorecard, run_backtest
@@ -184,6 +186,15 @@ def _parser() -> argparse.ArgumentParser:
     costs.add_argument("--dp-charge", type=float, help="your broker's depository charge per scrip per sell day")
     costs.add_argument("--spread-bps", type=float, default=0.0, help="assumed round-trip spread and slippage")
 
+    committee = commands.add_parser("committee", help="have Claude review frozen evidence as five specialists and a skeptic")
+    committee.add_argument("input", type=Path, help="JSON with evidence_packet, or evidence (a store query)")
+    committee.add_argument("--out", required=True, type=Path, help="new directory for the replayable bundle")
+    committee.add_argument("--model", default=COMMITTEE_MODEL)
+    committee.add_argument("--skeptic-model", help="use a different model for the skeptic")
+    committee.add_argument("--effort", choices=EFFORTS, default="high")
+    committee.add_argument("--max-tokens", type=int, default=32_000, help="output limit for each of the six calls")
+    committee.add_argument("--dry-run", action="store_true", help="check the evidence without calling a model")
+
     mcp = commands.add_parser("mcp", help="serve read-only tools to an AI agent over MCP (stdio)")
     mcp.add_argument("--market-db", type=Path)
     mcp.add_argument("--evidence-db", type=Path)
@@ -283,6 +294,11 @@ def jev_client_factory(model: str) -> JevClient:
     return JevClient(model=model)
 
 
+def reviewer_factory(**options) -> ClaudeReviewer:
+    """Build the committee's Claude client; tests replace this to avoid network calls."""
+    return ClaudeReviewer(**options)
+
+
 def _read_excerpts(path: Path | None) -> dict[str, str]:
     if path is None:
         return {}
@@ -357,6 +373,11 @@ def _run(args: argparse.Namespace) -> object:
         return verify_research_bundle(args.directory)
     if args.command == "backup":
         return backup_database(args.database, args.destination)
+    if args.command == "committee":
+        def factory(model):
+            return lambda: reviewer_factory(model=model, effort=args.effort, max_tokens=args.max_tokens)
+        return run_committee(args.input, args.out, reviewer_factory=factory(args.model), dry_run=args.dry_run,
+                             skeptic_factory=factory(args.skeptic_model) if args.skeptic_model else None)
     if args.command == "mcp":
         return _run_mcp(args)
     if args.command == "costs":
@@ -511,6 +532,8 @@ def main(argv: list[str] | None = None) -> int:
     except MarketImportError as error:
         print(_json_output(asdict(error)), file=sys.stderr)
     except JevError as error:
+        print(_json_output(_error_payload(error.code, error.message)), file=sys.stderr)
+    except LLMError as error:
         print(_json_output(_error_payload(error.code, error.message)), file=sys.stderr)
     except ProviderError as error:
         print(_json_output(_error_payload(error.code, error.message)), file=sys.stderr)
