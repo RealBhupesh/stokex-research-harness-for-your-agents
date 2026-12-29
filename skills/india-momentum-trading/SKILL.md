@@ -37,6 +37,15 @@ python -m stockex.cli market-status DATABASE
 python -m stockex.cli scan DATABASE --as-of YYYY-MM-DD --capital N --risk-per-trade 0.01 --format md
 ```
 
+Then run the decision engine, which adds event risk, surveillance freshness, the user's holdings and portfolio limits:
+
+```text
+python -m stockex.cli decide DATABASE --as-of YYYY-MM-DD --scorecard scorecard.json --events events.csv --events-through YYYY-MM-DD --holdings holdings.csv --cash N --account-drawdown N --format md
+```
+
+Only `ENTER` passed every gate. Present `WATCH` with its failed gates, never as a pick. If the `stockex_*` MCP tools are connected, use `stockex_decide` instead ([decisions](../../docs/decisions.md)).
+
+- If the user keeps a `stockex daily` folder, run that instead and work through its `to_do` list first ([daily routine](../../docs/daily.md)).
 - Load the data first with `python -m stockex.cli market-import DATABASE FILES...`, using the NSE end-of-day files listed in [tools](../../references/tools.md).
 - Check `market-status` for coverage gaps (missing sessions, no F&O file, no delivery data) before you trust a scan.
 - Optionally attach measured evidence with `--scorecard scorecard.json`, produced by:

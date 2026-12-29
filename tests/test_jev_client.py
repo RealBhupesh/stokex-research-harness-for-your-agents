@@ -167,8 +167,10 @@ class JevClientTests(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaises(JevResponseError):
                     JevClient("key", transport=FakeTransport(ok(answers))).evaluate("s", QUESTIONS)
-        with self.assertRaises(JevResponseError):
-            JevClient("key", transport=FakeTransport((200, b"not json"))).evaluate("s", QUESTIONS)
+        huge = ok({**ANSWERS, "urgent": {"type": "noul", "noul": 10 ** 400}})
+        for reply in ((200, b"not json"), (200, b"[" * 200_000), huge):
+            with self.assertRaises(JevResponseError):
+                JevClient("key", transport=FakeTransport(reply)).evaluate("s", QUESTIONS)
 
     def test_rejects_incomplete_or_inconsistent_distributions(self):
         cases = [

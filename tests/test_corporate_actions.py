@@ -17,13 +17,13 @@ from stockex.signals.indicators import compute_features
 class PurposeTests(unittest.TestCase):
     def test_parse_purpose(self):
         cases = {
-            "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share": ("SPLIT", 0.2),
-            "Face Value Split (Sub-Division) - From Re 1/- Per Share To Re 0.50/- Per Share": ("SPLIT", 0.5),
-            "Bonus 1:1": ("BONUS", 0.5),
-            "BONUS 3:2": ("BONUS", 0.4),
-            "Consolidation Of Shares From Rs 1/- To Rs 10/-": ("CONSOLIDATION", 10.0),
-            "Dividend - Rs 5 Per Share": None,
-            "Annual General Meeting": None,
+            "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share": [("SPLIT", 0.2)],
+            "Face Value Split (Sub-Division) - From Re 1/- Per Share To Re 0.50/- Per Share": [("SPLIT", 0.5)],
+            "Bonus 1:1": [("BONUS", 0.5)],
+            "BONUS 3:2": [("BONUS", 0.4)],
+            "Consolidation Of Shares From Rs 1/- To Rs 10/-": [("CONSOLIDATION", 10.0)],
+            "Dividend - Rs 5 Per Share": [],
+            "Annual General Meeting": [],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):

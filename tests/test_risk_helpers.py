@@ -5,9 +5,8 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 
-from decision_helpers import brier_binary, liquidity_exit_days, market_risk_metrics
+from stockex.analytics.decision_helpers import brier_binary, liquidity_exit_days, market_risk_metrics
 
 
 class MarketRiskMetricsTests(unittest.TestCase):

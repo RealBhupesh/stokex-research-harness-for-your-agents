@@ -1,9 +1,12 @@
+import contextlib
+import io
 import json
 import pathlib
 import re
+import shlex
 import tempfile
 import unittest
-from stockex import __version__
+from stockex import __version__, cli
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -41,11 +44,11 @@ class ManifestTests(unittest.TestCase):
 
     def test_required_v4_files_exist(self):
         required = {
-            "scripts/market_intelligence.py",
-            "scripts/decision_packet.py",
-            "scripts/forecasting.py",
-            "scripts/portfolio_execution.py",
-            "scripts/calibration.py",
+            "stockex/analytics/market_intelligence.py",
+            "stockex/analytics/decision_packet.py",
+            "stockex/analytics/forecasting.py",
+            "stockex/analytics/portfolio_execution.py",
+            "stockex/analytics/calibration.py",
             "schema/decision-packet.schema.json",
             "skills/india-equity-market-intelligence/SKILL.md",
             "skills/india-equity-evidence-room/SKILL.md",
@@ -135,8 +138,6 @@ class ManifestTests(unittest.TestCase):
             "tests/test_store_queries.py",
             "tests/test_store_records.py",
             "tests/test_store_schema.py",
-            "docs/superpowers/plans/2026-09-15-point-in-time-data-foundation.md",
-            "docs/superpowers/specs/2026-09-15-point-in-time-data-foundation-design.md",
         }
         self.assertTrue(required <= shipped_files())
 
@@ -180,6 +181,31 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(
             all(runtime_file.relative_to(ROOT).as_posix() not in shipped for runtime_file in runtime_files)
         )
+
+
+class DocumentedCommandTests(unittest.TestCase):
+    def test_every_documented_command_parses(self):
+        parser = cli._parser()
+        checked, broken = 0, []
+        for document in ROOT.rglob("*.md"):
+            if ".git" in document.relative_to(ROOT).parts:
+                continue
+            for block in re.findall(r"```(?:bash|text)\n(.*?)```", document.read_text(encoding="utf-8"), re.DOTALL):
+                for line in block.replace("\\\n", " ").splitlines():
+                    match = re.match(r"\s*(?:\S*bin/)?(?:python3? -m stockex\.cli|stockex) (?!--help)(.+)", line)
+                    if not match:
+                        continue
+                    words = shlex.split(re.sub(r"\[(--[^\]]+)\]", r"\1", match[1]).split(">")[0], comments=True)
+                    # Placeholders stand for values of the right type.
+                    words = ["2026-01-01" if w in {"D1", "D2", "YYYY-MM-DD"} else "1" if w == "N" else w for w in words]
+                    checked += 1
+                    try:
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            parser.parse_args(words)
+                    except (SystemExit, ValueError) as error:
+                        broken.append(f"{document.relative_to(ROOT)}: {line.strip()} -> {error}")
+        self.assertEqual(broken, [])
+        self.assertGreater(checked, 30)
 
 
 class MarkdownIntegrityTests(unittest.TestCase):

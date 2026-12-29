@@ -44,13 +44,13 @@ IC actions: `APPROVE FOR CONSIDERATION`, `APPROVE WITH CONDITIONS`, `RETURN FOR 
 
 Use fresh primary disclosures and timestamped market data. Check which tools work before relying on them. Record publication and availability times, amendments, units, consolidated or standalone basis and source limitations. Treat management, analysts, news, social discussion and notable holders as claims or perception evidence until verified. A famous holder cannot override price, governance, liquidity or mandate gates.
 
-Charts require actual adjusted data and labeled dates. Never fabricate a chart, consensus, investor position, interview or real-time feed. A tool failure is a gap, not negative evidence. Check current SEBI, NSE, BSE, RBI, tax, settlement and surveillance rules at use time.
+Charts require actual adjusted data and labeled dates. Never fabricate a chart, consensus, investor position, interview or real-time feed. A tool failure is a gap, not negative evidence. When `stockex_*` MCP tools are connected, prefer them for imported market data and evidence packets ([agent interfaces](docs/agents.md)). Check current SEBI, NSE, BSE, RBI, tax, settlement and surveillance rules at use time.
 
 ## Required artifacts
 
 For full research complete the mandate, universe log, [evidence packet](templates/evidence-packet.md), [source ledger](templates/source-ledger.md), [world exposure map](templates/world-exposure-map.md), [price attribution](templates/price-move-attribution.md), normalized model, expectations map, catalyst calendar, risk register, valuation, portfolio and execution comparison, [initiating coverage report](templates/initiating-coverage-report.md), [IC memo](templates/investment-committee-memo.md), [prediction record](templates/prediction-record.md) and monitoring record.
 
-Use [the deep-research prompt](prompts/deep-stock-research.md) for a portable full investigation. Use `scripts/decision_packet.py` to validate structure and gate consistency. Calculation helpers are transparent diagnostics and do not collect data or choose stocks.
+Use [the deep-research prompt](prompts/deep-stock-research.md) for a portable full investigation. Use `stockex/analytics/decision_packet.py` to validate structure and gate consistency. Calculation helpers are transparent diagnostics and do not collect data or choose stocks.
 
 ## Final decision standard
 

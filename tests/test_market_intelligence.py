@@ -4,9 +4,8 @@ import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
 
-from market_intelligence import compound_return, driver_materiality, price_move_attribution
+from stockex.analytics.market_intelligence import compound_return, driver_materiality, price_move_attribution
 
 
 class PriceMoveAttributionTests(unittest.TestCase):

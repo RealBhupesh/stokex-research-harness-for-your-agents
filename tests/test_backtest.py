@@ -95,7 +95,7 @@ class PortfolioAccountingTests(unittest.TestCase):
         universe = SimpleNamespace(features={"X": SimpleNamespace(series=series)})
         candidate = {"symbol": "X", "plan": {"shares": 10}}
         daily = {day: ("NEUTRAL", [candidate] if day == days[0] else []) for day in days}
-        return _portfolio(universe, days, daily, [trade], 1000, 5, {})
+        return _portfolio(universe.features, days, daily, [trade], 1000, 5, {})
 
     def test_gap_size_preserves_frozen_loss_budget_including_costs(self):
         plan = dict(PLAN, shares=100, round_trip_cost_per_share=1,

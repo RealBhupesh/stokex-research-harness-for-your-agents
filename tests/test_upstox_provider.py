@@ -1,3 +1,4 @@
+from http.client import IncompleteRead
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -130,9 +131,18 @@ class UpstoxProviderTests(unittest.TestCase):
             validate_instruments({"schema_version": 1, "instruments": [EQUITY, EQUITY]})
 
     def test_malformed_root_and_bad_candle_numbers_fail_closed(self):
-        for raw in (b"[]", b"null", b"{}", b"not json", payload(close=200), payload(close=float("nan"))):
+        for raw in (b"[]", b"null", b"{}", b"not json", b"[" * 200_000, payload(day="0001-01-01"),
+                    payload(close=200), payload(close=float("nan"))):
             with self.subTest(raw=raw), self.assertRaises(ProviderError):
                 parse_candles(raw, START, END)
+
+    def test_a_truncated_download_is_retried_then_reported(self):
+        flaky = client(IncompleteRead(b"{"), (200, payload(), {}))
+        instrument, = validate_instruments({"schema_version": 1, "instruments": [EQUITY]})
+        self.assertEqual(len(flaky.daily(instrument, START, END)["candles"]), 1)
+        with self.assertRaises(ProviderError) as caught:
+            client(*[IncompleteRead(b"{")] * 3).daily(instrument, START, END)
+        self.assertEqual(caught.exception.code, "PROVIDER_NETWORK_ERROR")
 
     def test_quantities_outside_csv_exact_integer_range_are_rejected(self):
         decoded = json.loads(payload())

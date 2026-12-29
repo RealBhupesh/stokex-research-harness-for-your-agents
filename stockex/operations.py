@@ -37,7 +37,11 @@ def _sync_directory(path):
 
 def atomic_json(path, payload):
     """Replace a report only after serialization and a durable complete write."""
-    text = json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    atomic_text(path, json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n")
+
+
+def atomic_text(path, text):
+    """Replace a file only after a durable complete write."""
     destination = Path(path)
     descriptor, temporary = tempfile.mkstemp(prefix=".stockex-", dir=destination.parent)
     try:

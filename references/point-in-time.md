@@ -21,7 +21,7 @@ At a decision timestamp `T`, use the latest authoritative observation whose `ava
 
 ## Gate
 
-Live research may proceed with clearly dated current evidence. A performance claim, learned weight or historical hit rate is BLOCKED until the dataset passes availability, universe, corporate-action, delisting and cost checks. Run `scripts/decision_helpers.py point_in_time` on structured records as a basic timestamp check; it does not prove dataset completeness.
+Live research may proceed with clearly dated current evidence. A performance claim, learned weight or historical hit rate is BLOCKED until the dataset passes availability, universe, corporate-action, delisting and cost checks. Run `python3 -m stockex.analytics.decision_helpers point_in_time` on structured records as a basic timestamp check; it does not prove dataset completeness.
 
 ## Local executable workflow
 

@@ -3,7 +3,8 @@
 import sqlite3
 
 
-SCHEMA_VERSION = 2
+# Version 3: rows cannot be replaced, and sources are append-only.
+SCHEMA_VERSION = 3
 
 _UTC_TIMESTAMP = (
     "{column} IS NULL OR "
@@ -273,6 +274,27 @@ def initialize_database(connection: sqlite3.Connection) -> None:
             END
             """
         )
+        for table, identifier in (("observations", "observation_id"), ("sources", "source_id")):
+            connection.execute(
+                f"""
+                CREATE TRIGGER IF NOT EXISTS {table}_no_replace
+                BEFORE INSERT ON {table}
+                WHEN EXISTS (SELECT 1 FROM {table} WHERE {identifier} = NEW.{identifier})
+                BEGIN
+                    SELECT RAISE(ABORT, '{table} are append-only');
+                END
+                """
+            )
+        for action in ("UPDATE", "DELETE"):
+            connection.execute(
+                f"""
+                CREATE TRIGGER IF NOT EXISTS sources_no_{action.lower()}
+                BEFORE {action} ON sources
+                BEGIN
+                    SELECT RAISE(ABORT, 'sources are append-only');
+                END
+                """
+            )
         connection.execute(
             """
             CREATE TRIGGER IF NOT EXISTS observations_valid_to_once

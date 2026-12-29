@@ -11,7 +11,7 @@ import json
 
 from ..jev.calibration import evaluate_jev
 from ..market.corporate import adjustment_factor
-from ..market.queries import load_history
+from ..market.queries import cutoff, load_history, trading_dates
 from .engine import _stats, simulate_trade
 
 
@@ -93,6 +93,7 @@ def update_outcomes(connection, as_of: str) -> dict:
         "SELECT scan_date, symbol, setup, plan_json, outcome_json FROM journal WHERE scan_date < ? "
         "ORDER BY scan_date, symbol", (as_of,),
     ).fetchall()
+    sessions = trading_dates(connection, rows[0][0], as_of, known_at=cutoff(as_of)) if rows else []
     counts = {"closed": 0, "open": 0, "not_filled": 0, "missing_data": 0, "already_final": 0}
     for scan_date, symbol, setup, plan_json, outcome_json in rows:
         if outcome_json and json.loads(outcome_json)["status"] in {"CLOSED", "NOT_FILLED"}:
@@ -111,7 +112,7 @@ def update_outcomes(connection, as_of: str) -> dict:
             continue
         index = series.dates.index(scan_date)
         plan = _rescaled_plan(json.loads(plan_json), series, scan_date)
-        trade = simulate_trade(series, index, plan, cost_bps=0)
+        trade = simulate_trade(series, index, plan, cost_bps=0, sessions=sessions)
         if trade is None:
             outcome = {"status": "OPEN", "as_of": as_of, "reason": "No session after the scan yet"}
             counts["open"] += 1
@@ -180,10 +181,16 @@ def closed_trades(connection, *, forward_only: bool = True) -> list[dict]:
     return trades
 
 
-def live_records(connection) -> dict:
-    """Live (journal) statistics per setup, for display next to the backtest record."""
+def live_records(connection, *, through: str | None = None) -> dict:
+    """Live (journal) statistics per setup, for display next to the backtest record.
+
+    ``through`` keeps only trades that had closed by that session, so a decision for an
+    earlier date cannot see later results.
+    """
     by_setup: dict = {}
     for trade in closed_trades(connection):
+        if through is not None and trade["exit_date"] > through:
+            continue
         by_setup.setdefault(trade["setup"], []).append(trade)
     return {setup: _stats(trades) for setup, trades in by_setup.items()}
 

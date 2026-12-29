@@ -1,5 +1,6 @@
 """F&O positioning signals used only to find and time cash-equity trades."""
 
+from bisect import bisect_right
 from datetime import date
 import math
 
@@ -19,14 +20,16 @@ def oi_quadrant(price_change: float | None, oi_change: float | None, *,
     return "SHORT_BUILDUP" if oi_change > 0 else "LONG_UNWINDING"
 
 
-def fo_features(dates: list, futures_by_date: dict | None) -> dict:
+def fo_features(dates: list, futures_by_date: dict | None, ex_dates=()) -> dict:
     """Per-bar futures features aligned to a stock's trading dates.
 
     ``futures_by_date`` is one symbol's entry from
     ``stockex.market.queries.futures_history``. Missing F&O data yields
     ``None`` values and an ``in_fo`` flag of ``False``. OI changes and the
     futures return compare the same contracts on both dates, so an expiry or
-    roll is not read as unwinding or a price move.
+    roll is not read as unwinding or a price move. A change measured across one
+    of ``ex_dates`` is ``None``: the exchange restates contract sizes and prices
+    on a split or bonus, so the two sides are in different units.
     """
     n = len(dates)
     columns = {name: [None] * n for name in (
@@ -36,6 +39,11 @@ def fo_features(dates: list, futures_by_date: dict | None) -> dict:
     columns["quadrant"] = ["NEUTRAL"] * n
     if not futures_by_date:
         return columns
+    ex_dates = sorted(ex_dates)
+
+    def comparable(before: int, after: int) -> bool:
+        return bisect_right(ex_dates, dates[before]) == bisect_right(ex_dates, dates[after])
+
     for i, day in enumerate(dates):
         row = futures_by_date.get(day)
         if row is None:
@@ -47,13 +55,13 @@ def fo_features(dates: list, futures_by_date: dict | None) -> dict:
         columns["rollover"][i] = row["next_oi"] / pair if pair else None
         columns["days_to_expiry"][i] = (date.fromisoformat(row["near_expiry"]) - date.fromisoformat(day)).days
         for lag, name in ((1, "oi_chg1"), (5, "oi_chg5")):
-            if i >= lag:
+            if i >= lag and comparable(i - lag, i):
                 previous = futures_by_date.get(dates[i - lag])
                 common = set(row["contracts"]) & set(previous["contracts"]) if previous else set()
                 before = sum(previous["contracts"][expiry]["oi"] for expiry in common)
                 if before:
                     columns[name][i] = sum(row["contracts"][expiry]["oi"] for expiry in common) / before - 1
-        if i >= 1:
+        if i >= 1 and comparable(i - 1, i):
             previous = futures_by_date.get(dates[i - 1])
             before = previous["contracts"].get(row["near_expiry"]) if previous else None
             if before and before["price"] and row["near_price"]:

@@ -2,8 +2,9 @@
 
 from bisect import bisect_left
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import math
+import re
 
 from ..jev.candidates import CANDIDATE_QUESTION_BANK_VERSION, JudgeBudget, candidate_state, judge_state
 from ..market.corporate import CATALYST_CATEGORIES
@@ -53,7 +54,8 @@ def prepare_universe(connection, as_of: str, *, start: str | None = None, lookba
     histories = load_histories(connection, as_of, start=load_from, symbols=symbols, known_at=known_at)
     features = {symbol: compute_features(series, benchmark or None) for symbol, series in histories.items()}
     futures = futures_history(connection, as_of, start=load_from, symbols=symbols, known_at=known_at)
-    fo = {symbol: fo_features(f.series.dates, futures.get(symbol)) for symbol, f in features.items()}
+    fo = {symbol: fo_features(f.series.dates, futures.get(symbol),
+                               [event["ex_date"] for event in f.series.adjustments]) for symbol, f in features.items()}
     deals: dict = {}
     for deal in deals_between(connection, load_from, as_of, known_at=known_at):
         deals.setdefault(deal["symbol"], []).append(deal)
@@ -103,15 +105,17 @@ def _effective_day(broadcast_at: str, trading_days: list[str]) -> str | None:
     local = datetime.fromisoformat(broadcast_at.replace("Z", "+00:00")).astimezone(
         timezone(timedelta(hours=5, minutes=30)))
     day = local.date()
-    if (local.hour, local.minute) > (18, 30):
+    if local.time() > time(18, 30):
         day += timedelta(days=1)
     index = bisect_left(trading_days, day.isoformat())
     return trading_days[index] if index < len(trading_days) else None
 
 
-def _announcement_catalysts(connection, features: dict, start: str, as_of: str, *, known_at=None) -> dict:
+def _announcement_catalysts(connection, features: dict, start: str, as_of: str, *, known_at=None,
+                            annotations_until=None) -> dict:
     result: dict = {}
-    for symbol, rows in announcements_between(connection, start, as_of, known_at=known_at).items():
+    for symbol, rows in announcements_between(connection, start, as_of, known_at=known_at,
+                                              annotations_until=annotations_until).items():
         f = features.get(symbol)
         if f is None:
             continue
@@ -164,7 +168,11 @@ def _track_record(scorecard: dict | None, setup: str, regime: str) -> dict:
     entry = scorecard.get("setups", {}).get(setup)
     if not entry or entry.get("version") != SETUP_VERSIONS[setup]:
         return {"status": "UNPROVEN", "reason": "Setup not in scorecard or version changed"}
-    record = entry.get("by_regime", {}).get(regime) or entry.get("overall", {})
+    record = entry.get("by_regime", {}).get(regime)
+    if not record:
+        overall = entry.get("overall", {})
+        return {"status": "UNPROVEN", "reason": f"No trades measured in {regime}", "basis": "overall",
+                **{key: overall.get(key) for key in ("trades", "hit_rate", "expectancy_r", "expectancy_lower_bound")}}
     trades, expectancy = record.get("trades", 0), record.get("expectancy_r")
     # A positive mean alone is not statistical proof.
     status = record.get("status", "UNPROVEN")
@@ -173,7 +181,7 @@ def _track_record(scorecard: dict | None, setup: str, regime: str) -> dict:
         status = "UNPROVEN"
     return {"status": status, "trades": trades, "hit_rate": record.get("hit_rate"),
             "expectancy_r": expectancy, "expectancy_lower_bound": record.get("expectancy_lower_bound"),
-            "basis": regime if regime in entry.get("by_regime", {}) else "overall"}
+            "basis": regime}
 
 
 def _clip(value: float) -> float:
@@ -352,6 +360,7 @@ def apply_meta(universe: Universe, day: str, result: dict, *, scorecard=None, cl
     chosen = max(proven, key=lambda name: proofs[name]["brier_skill"]) if proven else None
     model = LogisticModel.from_dict(scorecard["model"]["coefficients"]) \
         if proofs["MODEL"]["status"] != "NO_SCORECARD" else None
+    measured = ((scorecard or {}).get("jev") or {}).get("models_returned") or []
     budget = JudgeBudget(None)
     candidates = result["candidates"] if limit is None else result["candidates"][:limit]
     kept, filtered = [], []
@@ -362,6 +371,9 @@ def apply_meta(universe: Universe, day: str, result: dict, *, scorecard=None, cl
         if client is not None:
             judgment = judge_state(state, client, cache, budget)
             judgment["proof"] = proofs["JEV"]["status"]
+            if judgment["proof"] == "PROVEN" and judgment.get("model") not in measured:
+                # An alias such as "latest" can point at a model nobody measured.
+                judgment["proof"] = "UNPROVEN"
             candidate["jev"] = opinions["JEV"] = judgment
         if model is not None:
             candidate["model"] = opinions["MODEL"] = {
@@ -372,7 +384,7 @@ def apply_meta(universe: Universe, day: str, result: dict, *, scorecard=None, cl
             opinion["effect"] = "NONE"
         decider = opinions.get(chosen) if chosen else None
         base_rate = proofs[chosen].get("base_rates", {}).get(candidate["setup"]) if chosen else None
-        if decider is None or decider["status"] != "JUDGED" or base_rate is None:
+        if decider is None or decider["status"] != "JUDGED" or decider["proof"] != "PROVEN" or base_rate is None:
             kept.append(candidate)
             continue
         p = decider["follow_through"]
@@ -498,6 +510,11 @@ def _judge_cell(candidate: dict) -> str:
     return "; ".join(parts) or "-"
 
 
+def markdown_text(value) -> str:
+    """Imported text as one harmless line, so it cannot add headings, links or table cells."""
+    return re.sub(r"([\\`*\[\]<>|#])", r"\\\1", " ".join(str(value).split()))
+
+
 def to_markdown(report: dict) -> str:
     regime = report["regime"]
     lines = [
@@ -520,7 +537,7 @@ def to_markdown(report: dict) -> str:
     for c in report["candidates"]:
         plan, track = c["plan"], c["track_record"]
         catalyst = "-" if not c["catalyst"] else (
-            f"{c['catalyst']['type']} {c['catalyst']['date']}" + ("" if c["catalyst"]["verified"] else " (verify)")
+            f"{markdown_text(c['catalyst']['type'])} {c['catalyst']['date']}" + ("" if c["catalyst"]["verified"] else " (verify)")
         )
         signals = ", ".join(f"{k}={_short(v)}" for k, v in list(c["evidence"].items())[:3])
         if c["fo"]:
@@ -533,7 +550,7 @@ def to_markdown(report: dict) -> str:
         if live and live.get("trades"):
             record += f"; live {live['trades']} trades, {live['expectancy_r']:+.2f}R"
         lines.append(
-            f"| {c['rank']} | {c['symbol']} | {c['setup']} | {catalyst} | {signals} | {plan['entry']:.2f} | "
+            f"| {c['rank']} | {markdown_text(c['symbol'])} | {c['setup']} | {catalyst} | {signals} | {plan['entry']:.2f} | "
             f"{plan['stop']:.2f} | {plan['t1']:.2f} | {plan['t2']:.2f} | {plan['reward_risk_after_costs']:.2f} | "
             f"{plan['time_stop_sessions']} sessions | {qty} | {record} | {_judge_cell(c)} |"
         )
@@ -542,6 +559,6 @@ def to_markdown(report: dict) -> str:
     if report["rejected"]:
         lines += ["", "## Blocked or rejected", ""]
         for item in report["rejected"][:25]:
-            lines.append(f"- {item['symbol']} ({', '.join(item['setups'])}): {item['code']}, {item['message']}")
+            lines.append(f"- {markdown_text(item['symbol'])} ({', '.join(item['setups'])}): {item['code']}, {markdown_text(item['message'])}")
     lines += ["", f"_{report['advisory']}_", ""]
     return "\n".join(lines)

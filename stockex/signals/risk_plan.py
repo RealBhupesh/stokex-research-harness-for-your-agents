@@ -1,11 +1,13 @@
 """Hard risk plan: every candidate gets entry, stop, targets, time stop and size, or is rejected.
 
-Sizing mirrors ``scripts/finance_helpers.size_cash_trade`` (a test checks
+Sizing mirrors ``stockex.analytics.finance_helpers.size_cash_trade`` (a test checks
 parity) so the scanner and the manual worksheets agree.
 """
 
 from dataclasses import dataclass, field
 import math
+
+from ..market.costs import DELIVERY
 
 
 DEFAULT_RISK_PARAMS = {
@@ -18,7 +20,11 @@ DEFAULT_RISK_PARAMS = {
     "t1_r": 1.5,
     "t2_r": 3.0,
     "min_reward_risk": 2.0,
+    # About 22 bp of this is STT, stamp duty, exchange and SEBI charges and GST for NSE
+    # delivery (``stockex costs`` itemises them); the rest allows for spread and slippage.
     "round_trip_cost_bps": 45.0,
+    # Depository charge per sell day, for up to two exit days (half at T1, half later).
+    "fixed_exit_cost": 2 * DELIVERY.dp_per_sell_day,
     # Square-root market impact per side: coefficient x sqrt(position value / median daily value).
     "impact_coefficient_bps": 100.0,
     "min_traded_value": 5e7,
@@ -60,6 +66,14 @@ class Rejection:
 
 def _blocked(labels: list[str], blocked_lists) -> list[str]:
     return [label for label in labels if label.split(":", 1)[0] in blocked_lists]
+
+
+def cost_at_size(plan: dict, shares: float, params: dict) -> float:
+    """Round-trip cost per share if the planned trade had ``shares`` instead."""
+    if shares == plan["shares"]:
+        return plan["round_trip_cost_per_share"]
+    impact = plan["impact_bps_per_side"] * math.sqrt(shares / plan["shares"])
+    return plan["entry"] * (params["round_trip_cost_bps"] + 2 * impact) / 10_000 + params["fixed_exit_cost"] / shares
 
 
 def build_plan(signal, bar: dict, *, restrictions: list[str] | None = None, regime: str = "UNKNOWN",
@@ -116,9 +130,9 @@ def build_plan(signal, bar: dict, *, restrictions: list[str] | None = None, regi
             plan.size_notes.append(f"RISK_OFF regime: risk budget x{p['risk_off_size_multiplier']:g}")
         by_cash = math.floor(capital * p["max_position_pct"] / entry)
         by_liquidity = math.floor(value_med * p["max_participation"] / entry)
-        total_cost = cost
+        total_cost, fixed = cost, p["fixed_exit_cost"]
         for _ in range(2):  # size with the current cost, then re-price impact for that size
-            by_risk = math.floor(risk_budget / (risk + total_cost))
+            by_risk = math.floor(max(0.0, risk_budget - fixed) / (risk + total_cost))
             shares = min(by_risk, by_cash, by_liquidity)
             impact = p["impact_coefficient_bps"] * math.sqrt(max(shares, 0) * entry / value_med)
             total_cost = entry * (p["round_trip_cost_bps"] + 2 * impact) / 10_000
@@ -126,6 +140,7 @@ def build_plan(signal, bar: dict, *, restrictions: list[str] | None = None, regi
             (by_risk, "risk budget"), (by_cash, "max position %"), (by_liquidity, "liquidity")) if value == shares)
         if shares < 1:
             return Rejection("SIZE_ZERO", f"Position rounds to zero shares (limited by {limiter})")
+        total_cost += fixed / shares
         reward_risk = (t2 - entry - total_cost) / (risk + total_cost)
         if reward_risk < p["min_reward_risk"]:
             return Rejection("REWARD_RISK_TOO_LOW",

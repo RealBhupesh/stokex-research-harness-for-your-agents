@@ -5,10 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "stockex-harness"
 dynamic = ["version"]
-description = "Evidence-first Indian equity research, point-in-time data, and walk-forward evaluation"
+description = "Evidence-first Indian equity research, walk-forward evaluation, gated decisions and agent tools"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+
+[project.optional-dependencies]
+agents = ["anthropic>=2.25,<3"]
 
 [project.scripts]
 stockex = "stockex.cli:main"
@@ -17,5 +20,4 @@ stockex = "stockex.cli:main"
 version = {attr = "stockex.__version__"}
 
 [tool.setuptools.packages.find]
-include = ["stockex*", "scripts*"]
-namespaces = true
+include = ["stockex*"]

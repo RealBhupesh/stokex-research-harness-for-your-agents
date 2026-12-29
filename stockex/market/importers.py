@@ -9,7 +9,8 @@ fetches from the network):
 - ``bulk`` / ``block``: bulk and block deal CSVs.
 - ``fo-ban``: ``fo_secban_DDMMYYYY.csv`` F&O ban list.
 - ``restrictions``: ``list,symbol,stage,from_date,to_date`` rows for
-  ASM/GSM or other lists the user maintains.
+  ASM/GSM or other lists the user maintains. A row with symbol ``*`` records that
+  the whole list was checked on ``from_date``, even if nothing on it changed.
 - ``corp-actions``: NSE corporate actions (splits, bonuses, consolidations
   become price-adjustment factors; other purposes are counted and skipped).
 - ``index-members``: index constituent lists such as ``ind_nifty500list.csv``
@@ -66,9 +67,9 @@ class MarketImportError(Exception):
 
 
 class _RowError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, line: int | None = None):
         super().__init__(message)
-        self.code, self.message = code, message
+        self.code, self.message, self.line = code, message, line
 
 
 def _key(name: str) -> str:
@@ -121,8 +122,13 @@ def _available_at(trade_date: str, override: str | None) -> str:
     return f"{trade_date}T{DEFAULT_AVAILABLE_TIME_UTC}Z"
 
 
-def _immutable_insert(connection, table: str, keys: tuple[str, ...], values: tuple) -> None:
-    """Reject revised natural keys until an explicit vintage model is supplied."""
+def _immutable_insert(connection, table: str, keys: tuple[str, ...], values: tuple, *,
+                      keep_first_seen: bool = False) -> None:
+    """Reject revised natural keys until an explicit vintage model is supplied.
+
+    ``keep_first_seen`` accepts a row that differs only in when it was imported,
+    as overlapping downloads do, and keeps the earlier time.
+    """
     columns = [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
     record = dict(zip(columns, values))
     existing = connection.execute(
@@ -130,7 +136,8 @@ def _immutable_insert(connection, table: str, keys: tuple[str, ...], values: tup
         [record[key] for key in keys],
     ).fetchone()
     if existing is not None:
-        if tuple(existing) != tuple(values):
+        ignored = {"available_at"} if keep_first_seen else set()
+        if any(existing[name] != record[name] for name in columns if name not in ignored):
             raise _RowError("MARKET_DATA_CONFLICT", f"Conflicting {table} record; preserve separate data vintages")
         return
     connection.execute(
@@ -163,7 +170,7 @@ class _Rows:
         if len(names) != len(set(names)):
             raise _RowError("COLUMNS_DUPLICATE", "Duplicate column names after normalization")
         self.index = {name: position for position, name in enumerate(self.header) if name}
-        self.reader = reader
+        self.reader, self.width = reader, 0
 
     def has(self, *names: str) -> bool:
         return all(_key(name) in self.index for name in names)
@@ -172,11 +179,15 @@ class _Rows:
         missing = [name for name in names if _key(name) not in self.index]
         if missing:
             raise _RowError("COLUMNS_MISSING", f"Missing columns: {', '.join(missing)}")
+        self.width = max(self.width, *(self.index[_key(name)] + 1 for name in names))
 
     def __iter__(self):
         for line_number, row in enumerate(self.reader, 2):
             if not any(cell.strip() for cell in row):
                 continue
+            if len(row) < self.width:
+                raise _RowError("ROW_TRUNCATED", f"Row ends after {len(row)} of {self.width} needed columns",
+                                line=line_number)
             yield line_number, row
 
     def get(self, row: list[str], *aliases: str) -> str | None:
@@ -362,7 +373,7 @@ def _import_deals(kind: str):
 
 
 def _import_fo_ban(connection, text: str, context) -> None:
-    lines = text.lstrip("\ufeff").splitlines()
+    lines = text.lstrip("\ufeff").splitlines() or [""]
     match = re.search(r"(\d{1,2}-[A-Za-z]{3}-\d{4})", lines[0])
     if not match:
         context.line = 1
@@ -375,7 +386,8 @@ def _import_fo_ban(connection, text: str, context) -> None:
             continue
         symbol = cells[-1].upper()
         _immutable_insert(connection, "restrictions", ("list_name", "symbol", "from_date"),
-                          ("FO_BAN", symbol, None, trade_date, trade_date, _reference_available_at(context, trade_date)))
+                          ("FO_BAN", symbol, None, trade_date, trade_date, _reference_available_at(context, trade_date)),
+                          keep_first_seen=context.available_at is None)
         context.written += 1
 
 
@@ -392,6 +404,7 @@ def _import_restrictions(connection, rows: _Rows, context) -> None:
                 (rows.get(row, "stage") or None), from_date,
                 parse_date(to_date) if to_date else None, _reference_available_at(context, from_date),
             ),
+            keep_first_seen=context.available_at is None,
         )
         context.written += 1
 
@@ -408,18 +421,19 @@ def _import_corporate_actions(connection, rows: _Rows, context) -> None:
         if not ex_date or ex_date.upper() in _MISSING:
             context.skip("EX_DATE_MISSING")
             continue
-        parsed = parse_purpose(rows.get(row, "PURPOSE"))
-        if parsed is None:
+        actions = parse_purpose(rows.get(row, "PURPOSE"))
+        if not actions:
             context.skip("PURPOSE_NOT_PRICE_ADJUSTING")
             continue
-        kind, factor = parsed
         ex_date = parse_date(ex_date)
-        _immutable_insert(
-            connection, "corporate_actions", ("symbol", "ex_date", "kind"),
-            (rows.get(row, "SYMBOL").upper(), ex_date, kind, factor,
-             rows.get(row, "PURPOSE"), _reference_available_at(context, ex_date)),
-        )
-        context.written += 1
+        for kind, factor in actions:
+            _immutable_insert(
+                connection, "corporate_actions", ("symbol", "ex_date", "kind"),
+                (rows.get(row, "SYMBOL").upper(), ex_date, kind, factor,
+                 rows.get(row, "PURPOSE"), _reference_available_at(context, ex_date)),
+                keep_first_seen=context.available_at is None,
+            )
+            context.written += 1
 
 
 def _index_name_from(path: Path) -> str:
@@ -429,7 +443,10 @@ def _index_name_from(path: Path) -> str:
 
 def _import_index_members(connection, rows: _Rows, context) -> None:
     rows.require("Symbol", "Industry")
-    as_of = (context.available_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))[:10]
+    # Only a date is stored, so a list that arrived after a session's cutoff counts from the next day.
+    known = datetime.fromisoformat((context.available_at or context.imported_at).replace("Z", "+00:00"))
+    late = known.strftime("%H:%M:%S") > DEFAULT_AVAILABLE_TIME_UTC
+    as_of = (known.date() + timedelta(days=late)).isoformat()
     for line, row in rows:
         context.line = line
         _immutable_insert(
@@ -601,7 +618,7 @@ def import_market_file(
                  datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
             )
     except _RowError as error:
-        raise MarketImportError(str(path), context.line, error.code, error.message) from None
+        raise MarketImportError(str(path), error.line or context.line, error.code, error.message) from None
     except sqlite3.IntegrityError as error:
         raise MarketImportError(str(path), context.line, "ROW_CONSTRAINT", str(error)) from None
     return {

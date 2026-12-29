@@ -4,11 +4,12 @@ These tables are versioned separately from the evidence store. Use separate
 database files: their corporate_actions tables have different contracts.
 """
 
+from pathlib import Path
 import sqlite3
 from ..operations import atomic_transaction
 
 
-MARKET_SCHEMA_VERSION = 5
+MARKET_SCHEMA_VERSION = 6
 
 _TABLES = (
     """
@@ -132,10 +133,10 @@ _TABLES = (
         symbol TEXT NOT NULL,
         broadcast_at TEXT NOT NULL,
         subject TEXT NOT NULL,
-        details TEXT,
+        details TEXT NOT NULL,
         category TEXT,
         category_source TEXT,
-        PRIMARY KEY (symbol, broadcast_at, subject)
+        PRIMARY KEY (symbol, broadcast_at, subject, details)
     )
     """,
     """
@@ -154,8 +155,7 @@ _TABLES = (
         category TEXT NOT NULL,
         applied_category TEXT NOT NULL,
         response_json TEXT NOT NULL,
-        UNIQUE(symbol, broadcast_at, subject, input_sha256, question_bank_version, model_requested, confidence_floor),
-        FOREIGN KEY(symbol, broadcast_at, subject) REFERENCES announcements(symbol, broadcast_at, subject)
+        UNIQUE(symbol, broadcast_at, subject, input_sha256, question_bank_version, model_requested, confidence_floor)
     )
     """,
     "CREATE INDEX IF NOT EXISTS announcement_classifications_cutoff ON announcement_classifications(judged_at)",
@@ -194,6 +194,27 @@ _TABLES = (
 )
 
 
+def _keep_every_announcement(connection: sqlite3.Connection) -> None:
+    """Version 6: add ``details`` to the announcement key, so same-second filings are both kept.
+
+    Both tables are rebuilt because the old classifications table refers to the old key.
+    """
+    key = {row[1] for row in connection.execute("PRAGMA table_info(announcements)") if row[5]}
+    if not key or "details" in key:
+        return
+    for table in ("announcement_classifications", "announcements"):
+        present = connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)).fetchone()
+        if not present:
+            continue
+        create = next(sql for sql in _TABLES if f"CREATE TABLE IF NOT EXISTS {table} (" in sql)
+        connection.execute(create.replace(f"EXISTS {table} (", f"EXISTS {table}_v6 (", 1))
+        columns = [row[1] for row in connection.execute(f"PRAGMA table_info({table}_v6)")]
+        values = ["COALESCE(details, '')" if name == "details" else name for name in columns]
+        connection.execute(f"INSERT INTO {table}_v6 ({', '.join(columns)}) SELECT {', '.join(values)} FROM {table}")
+        connection.execute(f"DROP TABLE {table}")
+        connection.execute(f"ALTER TABLE {table}_v6 RENAME TO {table}")
+
+
 def initialize_market_schema(connection: sqlite3.Connection) -> None:
     with atomic_transaction(connection):
         _initialize_market_schema(connection)
@@ -213,6 +234,7 @@ def _initialize_market_schema(connection: sqlite3.Connection) -> None:
     columns = {row[1] for row in connection.execute("PRAGMA table_info(corporate_actions)")}
     if columns and "symbol" not in columns:
         raise sqlite3.DatabaseError("Use separate database files for market data and the evidence store")
+    _keep_every_announcement(connection)
     for statement in _TABLES:
         connection.execute(statement)
     # Old rows have no historical publication evidence. Make them visible only
@@ -244,6 +266,28 @@ def open_market_db(path) -> sqlite3.Connection:
     connection.execute("PRAGMA busy_timeout = 5000")
     try:
         initialize_market_schema(connection)
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+def open_market_db_readonly(path) -> sqlite3.Connection:
+    """Open an existing market database that SQLite itself will refuse to change."""
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Database does not exist: {path}")
+    connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute("PRAGMA query_only = ON")
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_schema_version'").fetchone()
+        version = connection.execute("SELECT MAX(version) FROM market_schema_version").fetchone()[0] if table else None
+        if version != MARKET_SCHEMA_VERSION:
+            raise sqlite3.DatabaseError(
+                f"Market schema version is {version}, expected {MARKET_SCHEMA_VERSION}; run `stockex market-status` to upgrade")
     except BaseException:
         connection.close()
         raise

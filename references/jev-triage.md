@@ -8,7 +8,7 @@ it to triage evidence-room sources quickly and repeatably before an analyst
 reads them in depth.
 
 **Triage is advisory.** It never changes the evidence packet, stored records,
-gates, research status or `scripts/decision_packet.py` results. A flag asks for
+gates, research status or `stockex/analytics/decision_packet.py` results. A flag asks for
 a check; it is not a finding. Resolve every flag against the primary source
 before a gate that depends on that evidence can pass.
 

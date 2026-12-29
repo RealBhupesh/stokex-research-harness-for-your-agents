@@ -1,0 +1,8 @@
+{
+  "name": "stockex",
+  "owner": {"name": "RealBhupesh"},
+  "description": "STOCKEX research skills for Indian equities",
+  "plugins": [
+    {"name": "stockex", "source": "./", "description": "Evidence-first research skills for Indian equities"}
+  ]
+}

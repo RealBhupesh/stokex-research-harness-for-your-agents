@@ -33,11 +33,11 @@ reports, and verifies identical research bundles, evidence hashes and gates.
 # Calculation helper
 Python standard library only. No credentials, market-data access or orders.
 
-`python3 scripts/finance_helpers.py size /absolute/path/inputs.json`
+`python3 -m stockex.analytics.finance_helpers size /absolute/path/inputs.json`
 
 Sizing inputs: `entry`, `stop`, `risk_rupees`, `cash_cap`, optional `friction_per_share` and `liquidity_share_cap`. Cash cap must already reserve fixed and buy-side charges. Friction is estimated round-trip per share and is included in planned loss. This is long cash-equity sizing, not short selling, derivative margin or guaranteed maximum loss.
 
-`python3 scripts/finance_helpers.py dcf /absolute/path/inputs.json`
+`python3 -m stockex.analytics.finance_helpers dcf /absolute/path/inputs.json`
 
 DCF inputs: yearly `fcff` array, decimal `discount_rate`, decimal `terminal_growth`, `net_debt`, `diluted_shares`, optional `other_equity_adjustments`. The first flow is one year ahead and all flows are discounted at year end. All monetary values and shares must use compatible scaling. For example, crore rupees divided by crore shares gives rupees per share. Adjustment is a signed common-equity bridge amount, not a second debt subtraction. The simple perpetual model assumes a sustainable final-period FCFF and does not model forecasts or terminal reinvestment itself. Do not use it as an industrial FCFF model for banks.
 
@@ -53,7 +53,7 @@ Outputs include warnings because these formulas are diagnostics. Preserve the fu
 
 ## Decision helpers
 
-`python3 scripts/decision_helpers.py MODE /absolute/path/inputs.json`
+`python3 -m stockex.analytics.decision_helpers MODE /absolute/path/inputs.json`
 
 - `required_return`: `capital`, `target_value`, `calendar_days`.
 - `gbm_target_probability`: `start_price`, `target_price`, `years`, `annual_drift`, `annual_volatility`, all rates in decimals. This is a sensitivity model, not a forecast.
@@ -72,14 +72,14 @@ All helpers require clean, source-linked inputs. They do not fetch data, estimat
 
 These modules expose importable standard-library functions. They do not retrieve data or make recommendations.
 
-- `scripts/market_intelligence.py`: `compound_return`, `price_move_attribution`, `driver_materiality`.
-- `scripts/forecasting.py`: `driver_forecast`, `estimate_revision`, `scenario_distribution`, `guidance_score`.
-- `scripts/portfolio_execution.py`: `candidate_opportunity_cost`, `execution_estimate`, `position_risk_budget`.
-- `scripts/calibration.py`: `validate_transition`, `forecast_error`, `process_score`.
+- `stockex/analytics/market_intelligence.py`: `compound_return`, `price_move_attribution`, `driver_materiality`.
+- `stockex/analytics/forecasting.py`: `driver_forecast`, `estimate_revision`, `scenario_distribution`, `guidance_score`.
+- `stockex/analytics/portfolio_execution.py`: `candidate_opportunity_cost`, `execution_estimate`, `position_risk_budget`.
+- `stockex/analytics/calibration.py`: `validate_transition`, `forecast_error`, `process_score`.
 
 Validate a complete decision packet:
 
-`python3 scripts/decision_packet.py /absolute/path/decision-packet.json`
+`python3 -m stockex.analytics.decision_packet /absolute/path/decision-packet.json`
 
 The command prints a JSON result and exits with status 1 when point-in-time, provenance, mandatory-gate, hard-stop, contradiction, legal-credit, sizing or speculative-control rules fail. Its schema is documented in `schema/decision-packet.schema.json`. Structural validity does not establish that the investment thesis is correct.
 

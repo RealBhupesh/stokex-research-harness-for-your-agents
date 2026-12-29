@@ -159,7 +159,7 @@ class AnnouncementProvenanceTests(unittest.TestCase):
         self.db.commit()
         initialize_market_schema(self.db)
         self.assertEqual(tuple(self.db.execute("SELECT * FROM announcements").fetchone()), original)
-        self.assertEqual(self.db.execute("SELECT MAX(version) FROM market_schema_version").fetchone()[0], 5)
+        self.assertEqual(self.db.execute("SELECT MAX(version) FROM market_schema_version").fetchone()[0], 6)
         self.assertEqual(self.query()["category"], "OTHER")
         self.assertEqual(self.classify()["reclassified"], 1)
 

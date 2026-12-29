@@ -107,7 +107,7 @@ def validate_questions(questions: dict) -> dict:
 def _probability(value: object) -> bool:
     return (
         isinstance(value, (int, float)) and not isinstance(value, bool)
-        and math.isfinite(value) and 0.0 <= value <= 1.0
+        and 0.0 <= value <= 1.0  # false for NaN, and safe for integers too large for a float
     )
 
 
@@ -220,7 +220,7 @@ class JevClient:
             raise JevRequestError("JEV_HTTP_ERROR", f"Jev returned HTTP {status}")
         try:
             response = json.loads(raw)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, RecursionError):
             raise JevResponseError("JEV_RESPONSE_INVALID", "Jev response is not valid JSON") from None
         answers = response.get("answers") if isinstance(response, dict) else None
         if not isinstance(answers, dict):

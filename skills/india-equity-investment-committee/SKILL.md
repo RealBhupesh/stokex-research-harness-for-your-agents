@@ -11,3 +11,5 @@ Test the strongest alternative explanation, priced-in expectations, accounting n
 Return the challenge record, unresolved items, conditions, research status and one IC action. `APPROVE_FOR_CONSIDERATION` and `APPROVE_WITH_CONDITIONS` require every mandatory gate to pass. A speculative case additionally requires capped capital at risk, explicit acceptance of total-loss risk, a dated catalyst, passed liquidity and pre-event and post-event exit plans.
 
 Do not repair the thesis during review, average away a blocker or approve because another analyst or investor owns the stock.
+
+`python -m stockex.cli committee` can run the five specialist reviews and the skeptical review with Claude when the user approves the API cost ([research committee](../../docs/agents.md#research-committee)). Its result is one input to this review, not a substitute for it.

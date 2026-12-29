@@ -20,6 +20,7 @@ from .records import (
     UniverseMembershipRecord,
     canonical_json,
     normalize_timestamp,
+    validate_envelope,
 )
 from .schema import SCHEMA_VERSION, current_schema_version, initialize_database
 
@@ -180,6 +181,26 @@ class PointInTimeStore:
             connection.close()
             raise
         return cls(connection, clock or _utc_now)
+
+    @classmethod
+    def open_readonly(cls, path: str | Path) -> "PointInTimeStore":
+        """Open an existing, current store that SQLite itself will refuse to change."""
+        database_path = Path(path).resolve()
+        if not database_path.is_file():
+            raise FileNotFoundError(f"Evidence database does not exist: {database_path}")
+        connection = sqlite3.connect(database_path.as_uri() + "?mode=ro", uri=True)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = 5000")
+            connection.execute("PRAGMA query_only = ON")
+            version = current_schema_version(connection)
+            if version != SCHEMA_VERSION:
+                raise sqlite3.DatabaseError(
+                    f"Evidence schema version is {version}, expected {SCHEMA_VERSION}; run `stockex integrity` to upgrade")
+        except BaseException:
+            connection.close()
+            raise
+        return cls(connection, _utc_now)
 
     def close(self) -> None:
         if not self._closed:
@@ -468,6 +489,8 @@ class PointInTimeStore:
             "metadata_json": row["source_metadata_json"],
             "canonical_json": row["source_canonical_json"],
         }
+        # Selected rows are valid at the cutoff, so any end date was set by a later revision.
+        observation["valid_to"] = None
         observation["value"] = _query_value(observation)
         return observation
 
@@ -706,6 +729,8 @@ class PointInTimeStore:
             "effective_from", "effective_to", "MEMBERSHIP_OVERLAP",
         ))
 
+        errors.extend(self._altered_records())
+
         for conflict in self._active_observation_conflicts():
             problem = {
                 "code": "EQUAL_TIME_CONFLICT",
@@ -731,6 +756,29 @@ class PointInTimeStore:
             "warnings": warnings,
             "counts": counts,
         }
+
+    def _altered_records(self) -> list[dict]:
+        """Rows whose columns no longer match the record they were imported from."""
+        problems = []
+        for mapping in _MAPPINGS.values():
+            # A revision closes its parent's valid_to, so that column is checked with the chain.
+            columns = [name for name in mapping.columns
+                       if name != "canonical_json" and (mapping.table, name) != ("observations", "valid_to")]
+            cursor = self.connection.cursor()
+            cursor.row_factory = None
+            for values in cursor.execute(
+                    f"SELECT {', '.join(mapping.columns)} FROM {mapping.table} ORDER BY {mapping.id_column}"):
+                row = dict(zip(mapping.columns, values))
+                try:
+                    record = validate_envelope(json.loads(row["canonical_json"]))
+                    expected = dict(zip(mapping.columns, _storage_values(record, mapping)))
+                    altered = [name for name in columns if row[name] != expected[name]]
+                except (TypeError, ValueError, KeyError, AttributeError, RecursionError):
+                    altered = ["canonical_json"]
+                if altered:
+                    problems.append({"code": "RECORD_ALTERED", "table": mapping.table,
+                                     "record_id": row[mapping.id_column], "columns": altered})
+        return problems
 
     def _security_as_of(self, security_id: str, cutoff: str) -> dict | None:
         row = self.connection.execute(
@@ -1031,6 +1079,8 @@ def _observation_from_row(row: sqlite3.Row) -> dict:
             "quality_status", "metadata_json", "canonical_json",
         )
     }
+    # Selected rows are valid at the cutoff, so any end date was set by a later revision.
+    observation["valid_to"] = None
     observation["value"] = _query_value(observation)
     return observation
 
