@@ -40,6 +40,7 @@ The suite takes about a minute. Run one file with `-p test_decision.py`.
 | `stockex/market/` | NSE file importers, queries, health checks, costs |
 | `stockex/signals/` | Indicators, setups, regime, risk plan, scanner |
 | `stockex/backtest/` | Walk-forward engine, statistics, scorecards, journal |
+| `stockex/workspace.py` | The `stockex daily` folder and routine |
 | `stockex/decision.py`, `stockex/portfolio/` | Gates, limits, book risk |
 | `stockex/agents/` | MCP server, tools, committee |
 | `stockex/jev/` | TypeSafe AI Jev client, triage, meta-labelling |

@@ -25,6 +25,7 @@ jobs:
           stockex research-synthesize "$GITHUB_WORKSPACE/tests/fixtures/research-synthesis.json" --out "$RUNNER_TEMP/research-bundle"
           stockex research-verify "$RUNNER_TEMP/research-bundle"
           stockex costs 1200 40 --exit 1260
+          stockex daily "$RUNNER_TEMP/desk" --init
           stockex demo --out "$RUNNER_TEMP/demo"
           stockex decision-verify "$RUNNER_TEMP/demo/decision.json"
           stockex portfolio-risk "$RUNNER_TEMP/demo/market.sqlite3" --as-of 2026-06-26 --holdings "$RUNNER_TEMP/demo/holdings.csv" --cash 400000

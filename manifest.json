@@ -34,6 +34,7 @@
     "docs/agent-research.md",
     "docs/agents.md",
     "docs/analytics.md",
+    "docs/daily.md",
     "docs/decisions.md",
     "docs/production-operations.md",
     "docs/project-overview.md",
@@ -154,6 +155,7 @@
     "stockex/market/__init__.py",
     "stockex/market/corporate.py",
     "stockex/market/costs.py",
+    "stockex/market/events.py",
     "stockex/market/health.py",
     "stockex/market/importers.py",
     "stockex/market/queries.py",
@@ -181,6 +183,7 @@
     "stockex/store/importer.py",
     "stockex/store/records.py",
     "stockex/store/schema.py",
+    "stockex/workspace.py",
     "templates/backtest-report.md",
     "templates/catalyst-calendar.md",
     "templates/decision-journal.md",
@@ -252,6 +255,7 @@
     "tests/test_store_queries.py",
     "tests/test_store_records.py",
     "tests/test_store_schema.py",
-    "tests/test_upstox_provider.py"
+    "tests/test_upstox_provider.py",
+    "tests/test_workspace.py"
   ]
 }

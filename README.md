@@ -66,6 +66,20 @@ flowchart LR
 
 ## Short-term trading (1–10 days)
 
+The whole routine is one command. Create a private folder, add NSE end-of-day files and your holdings, then run it each evening:
+
+```bash
+stockex daily my-desk --init
+```
+
+```bash
+stockex daily my-desk
+```
+
+It imports new files, scores earlier picks, decides on the newest session, records the picks and writes a page to read. It also lists anything missing or out of date. [The daily routine](docs/daily.md) covers setup.
+
+To run the steps yourself:
+
 1. Download NSE end-of-day files for at least 12–18 months: the full bhavcopy with delivery, the F&O UDiFF bhavcopy, index closes, bulk and block deals, and the ASM/GSM and F&O ban lists. Add corporate actions, an index constituent list and announcements. [Tools](references/tools.md) lists where to find each. STOCKEX does not scrape NSE.
 2. Import them and check coverage:
 
@@ -170,6 +184,7 @@ A valid integrity result shows the database is consistent. It does not show that
 
 | Document | Covers |
 | --- | --- |
+| [Daily routine](docs/daily.md) | One folder and one command for each trading day |
 | [Decisions](docs/decisions.md) | Gates, portfolio limits, costs |
 | [Agents](docs/agents.md) | MCP server, committee, skills |
 | [Operations](docs/production-operations.md) | Import contracts, data gates, backups, exit codes |

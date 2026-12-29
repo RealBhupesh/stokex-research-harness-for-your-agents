@@ -116,7 +116,7 @@ def _event_gate(candidate: dict, events: dict | None, events_through: str | None
     return _gate("EVENT_RISK", "PASS", f"No listed results or board meeting through {horizon}")
 
 
-def _surveillance_gate(connection, as_of: str, known_at) -> dict:
+def surveillance_gate(connection, as_of: str, known_at: str | None = None) -> dict:
     newest = dict(connection.execute(
         "SELECT list_name, MAX(available_at) FROM restrictions WHERE available_at <= ? GROUP BY list_name",
         (cutoff(as_of, known_at),)).fetchall())
@@ -224,7 +224,7 @@ def decide(connection, as_of: str, *, scorecard: dict | None = None, holdings=No
     problem = _scorecard_problem(scorecard, as_of, risk)
     if scorecard is not None and (scorecard.get("setup_params") or {}) != (setup_params or {}):
         problem = problem or "The scorecard measured different setup thresholds"
-    surveillance = _surveillance_gate(connection, as_of, known_at)
+    surveillance = surveillance_gate(connection, as_of, known_at)
     crowding = _crowding(connection, as_of, report["candidates"], holdings_returns, known_at)
     warnings = _input_warnings(connection, events, holdings, as_of, known_at)
     measured = (scorecard or {}).get("risk_params") or {}

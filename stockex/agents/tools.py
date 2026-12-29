@@ -39,6 +39,7 @@ class ServerConfig:
     cash: float | None = None
     events: dict | None = None
     events_through: str | None = None
+    account_drawdown: float | None = None
 
 
 class ToolError(Exception):
@@ -126,7 +127,7 @@ def _decide(config, args):
         report = decide(db, as_of, setups=args.get("setups"), top=args.get("top", 5),
                         scorecard=_scorecard(config), events=config.events, events_through=config.events_through, cash=config.cash,
                         holdings=load_holdings(config.holdings) if config.holdings else None,
-                        account_drawdown=args.get("account_drawdown"), min_symbols=args.get("min_symbols", 1),
+                        account_drawdown=args.get("account_drawdown", config.account_drawdown), min_symbols=args.get("min_symbols", 1),
                         live=live_records(db, through=as_of),
                         known_at=args.get("cutoff"))
     if "avoided" in report:
@@ -199,8 +200,9 @@ TOOLS = {tool.name: tool for tool in (
          "passed every gate; never present WATCH as a recommendation. No order is placed.",
          _object({"as_of": _DATE, "top": _TOP, "setups": _SETUP_NAMES, "cutoff": _CUTOFF,
                   "account_drawdown": {"type": "number", "minimum": 0, "maximum": 0.99,
-                                       "description": "The account's current fall from peak equity, e.g. 0.04. Ask the "
-                                                      "user; without it nothing can be ENTER"},
+                                       "description": "The account's current fall from peak equity, e.g. 0.04. Leave "
+                                                      "it out if the server was started with a workspace; otherwise ask "
+                                                      "the user. Without it nothing can be ENTER"},
                   "min_symbols": {"type": "integer", "minimum": 1, "maximum": 10000}}, ["as_of"]), _decide),
     Tool("stockex_scan", "Scan for setups",
          "Rank stocks matching the coded setups, with entry, stop, targets and size. This is a wider list than "

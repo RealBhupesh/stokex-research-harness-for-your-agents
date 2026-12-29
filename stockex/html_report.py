@@ -63,11 +63,13 @@ def _candidate(decision: dict) -> str:
             f'<ul class="gates">{gates}</ul></details>')
 
 
-def decision_html(report: dict, *, notice: str | None = None) -> str:
+def decision_html(report: dict, *, notice: str | None = None, to_do=()) -> str:
     """Render the output of ``decision.decide``."""
     parts = [f'<p class="notice">{escape(notice)}</p>' if notice else "",
              f"<h1>Decisions as of {escape(report['as_of'])}</h1>",
              f'<p class="dim">End-of-day data known at {escape(report["research_cutoff"])}</p>']
+    if to_do:
+        parts += ["<h2>To do</h2><ul>", *(f"<li>{escape(item)}</li>" for item in to_do), "</ul>"]
     if report["status"] == "BLOCKED":
         source = report["data_health"] if report["blocked_by"] == "DATA_HEALTH" else report["portfolio"]
         parts += [f'<p class="notice">Blocked by {escape(report["blocked_by"])}. No candidate was evaluated.</p>', "<ul>",

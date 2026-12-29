@@ -12,6 +12,7 @@ from stockex import cli
 from stockex.decision import POLICY_VERSION, decide, to_markdown, verify_decision
 from stockex.jev.candidates import CANDIDATE_QUESTION_BANK_VERSION
 from stockex.jev.client import JevError
+from stockex.market.events import load_events
 from stockex.market.importers import import_market_batch
 from stockex.market.queries import trading_dates
 from stockex.market.schema import open_market_db
@@ -219,10 +220,10 @@ class DecisionTests(unittest.TestCase):
     def test_event_files_keep_every_event_on_a_day(self):
         path = self.root / "same-day.csv"
         path.write_text('symbol,date,type\nA,2026-06-25,RESULTS\nA,2026-06-25,DIVIDEND\nA,2026-06-25,"X\n## Y"\n')
-        self.assertEqual(cli._read_events(path), {"A": {"2026-06-25": "RESULTS; DIVIDEND; X ## Y"}})
+        self.assertEqual(load_events(path), {"A": {"2026-06-25": "RESULTS; DIVIDEND; X ## Y"}})
         path.write_text("symbol,date,type\nA,2026-06-25,\n")
         with self.assertRaisesRegex(ValueError, "must not be empty"):
-            cli._read_events(path)
+            load_events(path)
 
     def test_position_and_risk_limits_bind(self):
         one = self.decide(limits={"max_positions": 1})

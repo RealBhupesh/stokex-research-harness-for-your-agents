@@ -1,7 +1,6 @@
 """Command-line interface for the offline point-in-time evidence store."""
 
 import argparse
-import csv
 from dataclasses import asdict
 from datetime import date
 import json
@@ -25,7 +24,8 @@ from .jev.triage import DEFAULT_CONFIDENCE_FLOOR, triage_packet
 from .demo import run_demo
 from .html_report import decision_html
 from .market.costs import SCHEDULES, cost_report
-from .market.importers import KINDS, MarketImportError, import_market_batch, parse_date
+from .market.importers import KINDS, MarketImportError, import_market_batch
+from .market.events import load_events
 from .market.health import market_health
 from .operations import atomic_json, backup_database
 from .portfolio import load_holdings, portfolio_risk
@@ -41,6 +41,8 @@ from .store.database import PointInTimeStore
 from .store.importer import ImportFailure, import_jsonl
 from .store.records import StoreValidationError
 from .store.schema import current_schema_version
+
+from .workspace import init_workspace, run_daily, workspace_config
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -189,6 +191,12 @@ def _parser() -> argparse.ArgumentParser:
     costs.add_argument("--dp-charge", type=float, help="your broker's depository charge per scrip per sell day")
     costs.add_argument("--spread-bps", type=float, default=0.0, help="assumed round-trip spread and slippage")
 
+    daily = commands.add_parser("daily", help="the whole daily routine from one folder: import, score, decide, record")
+    daily.add_argument("folder", type=Path)
+    daily.add_argument("--init", action="store_true", help="create the folder and its settings, then stop")
+    daily.add_argument("--backtest", action="store_true", help="first measure the setups again and replace scorecard.json")
+    daily.add_argument("--as-of", help="decide on this session instead of the newest")
+
     demo = commands.add_parser("demo", help="run the short-term workflow on generated data, offline")
     demo.add_argument("--out", required=True, type=Path, help="new directory for the results")
     demo.add_argument("--seed", type=int, default=11)
@@ -203,6 +211,7 @@ def _parser() -> argparse.ArgumentParser:
     committee.add_argument("--dry-run", action="store_true", help="check the evidence without calling a model")
 
     mcp = commands.add_parser("mcp", help="serve read-only tools to an AI agent over MCP (stdio)")
+    mcp.add_argument("--workspace", type=Path, help="serve a `stockex daily` folder; replaces every flag except --evidence-db")
     mcp.add_argument("--market-db", type=Path)
     mcp.add_argument("--evidence-db", type=Path)
     mcp.add_argument("--scorecard", type=Path)
@@ -274,27 +283,6 @@ def _risk_params(args) -> dict:
     return params
 
 
-def _read_events(path: Path | None) -> dict:
-    if path is None:
-        return {}
-    events: dict = {}
-    with path.open(encoding="utf-8-sig", newline="") as handle:
-        for line_number, row in enumerate(csv.DictReader(handle), 2):
-            try:
-                symbol, day, kind = row["symbol"].strip().upper(), parse_date(row["date"]), row["type"].strip().upper()
-            except (KeyError, AttributeError) as error:
-                raise ValueError(f"{path}:{line_number}: events need symbol,date,type columns") from error
-            except Exception as error:
-                raise ValueError(f"{path}:{line_number}: {error}") from error
-            # One line of bounded text; two events on one day are both kept.
-            kind = " ".join(kind.split())[:80]
-            if not symbol or not kind:
-                raise ValueError(f"{path}:{line_number}: symbol and type must not be empty")
-            known = events.setdefault(symbol, {}).get(day)
-            events[symbol][day] = kind if known is None or known == kind else f"{known}; {kind}"
-    return events
-
-
 def _events_through(args) -> str | None:
     if args.events_through is None:
         return None
@@ -361,6 +349,14 @@ class _Rendered(str):
 
 
 def _run_mcp(args: argparse.Namespace) -> None:
+    if args.workspace:
+        if any(getattr(args, name) is not None for name in
+               ("market_db", "scorecard", "holdings", "cash", "events", "events_through")):
+            raise ValueError("--workspace already supplies the market, scorecard, holdings, cash and events")
+        if args.evidence_db is not None and not args.evidence_db.is_file():
+            raise ValueError(f"--evidence-db is not a file: {args.evidence_db}")
+        serve(ServerConfig(evidence_db=args.evidence_db, **workspace_config(args.workspace)))
+        return
     for name in ("market_db", "evidence_db", "scorecard", "holdings", "events"):
         path = getattr(args, name)
         if path is not None and not path.is_file():
@@ -370,7 +366,7 @@ def _run_mcp(args: argparse.Namespace) -> None:
     if args.cash is not None and (not math.isfinite(args.cash) or args.cash < 0):
         raise ValueError("--cash must be a finite non-negative number")
     serve(ServerConfig(market_db=args.market_db, evidence_db=args.evidence_db, scorecard=args.scorecard,
-                       holdings=args.holdings, cash=args.cash, events=_read_events(args.events) if args.events else None,
+                       holdings=args.holdings, cash=args.cash, events=load_events(args.events) if args.events else None,
                        events_through=_events_through(args)))
 
 
@@ -397,6 +393,11 @@ def _run(args: argparse.Namespace) -> object:
         return backup_database(args.database, args.destination)
     if args.command == "demo":
         return run_demo(args.out, seed=args.seed)
+    if args.command == "daily":
+        if args.init:
+            return init_workspace(args.folder)
+        return run_daily(args.folder, as_of=_check_date(args.as_of, "--as-of") if args.as_of else None,
+                         backtest=args.backtest)
     if args.command == "committee":
         def factory(model):
             return lambda: reviewer_factory(model=model, effort=args.effort, max_tokens=args.max_tokens)
@@ -481,7 +482,7 @@ def _run_market(args: argparse.Namespace) -> object:
             inputs = _portfolio_inputs(args)
             return portfolio_risk(connection, inputs["holdings"], _check_date(args.as_of, "--as-of"),
                                   cash=inputs["cash"] or 0.0, limits=inputs["limits"], known_at=args.cutoff)
-        events = _read_events(args.events)
+        events = load_events(args.events)
         jev_client = jev_client_factory(args.jev_model) if args.jev else None
         jev_cache = JevCache(connection) if args.jev else None
         if args.command == "scan":
