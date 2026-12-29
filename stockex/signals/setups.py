@@ -277,7 +277,8 @@ DEFAULT_SETUP_PARAMS = {
 
 
 # Bump a setup's version whenever its rule or default thresholds change.
-SETUP_VERSIONS = {name: 1 for name in SETUPS}
+# Version 2: open-interest changes are no longer measured across a split or bonus.
+SETUP_VERSIONS = {**{name: 1 for name in SETUPS}, "LONG_BUILDUP": 2, "SHORT_COVERING": 2}
 
 
 def evaluate_setups(f, i, ctx: SetupContext, names=None) -> list[Signal]:

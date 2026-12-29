@@ -54,7 +54,8 @@ def prepare_universe(connection, as_of: str, *, start: str | None = None, lookba
     histories = load_histories(connection, as_of, start=load_from, symbols=symbols, known_at=known_at)
     features = {symbol: compute_features(series, benchmark or None) for symbol, series in histories.items()}
     futures = futures_history(connection, as_of, start=load_from, symbols=symbols, known_at=known_at)
-    fo = {symbol: fo_features(f.series.dates, futures.get(symbol)) for symbol, f in features.items()}
+    fo = {symbol: fo_features(f.series.dates, futures.get(symbol),
+                               [event["ex_date"] for event in f.series.adjustments]) for symbol, f in features.items()}
     deals: dict = {}
     for deal in deals_between(connection, load_from, as_of, known_at=known_at):
         deals.setdefault(deal["symbol"], []).append(deal)
@@ -167,7 +168,11 @@ def _track_record(scorecard: dict | None, setup: str, regime: str) -> dict:
     entry = scorecard.get("setups", {}).get(setup)
     if not entry or entry.get("version") != SETUP_VERSIONS[setup]:
         return {"status": "UNPROVEN", "reason": "Setup not in scorecard or version changed"}
-    record = entry.get("by_regime", {}).get(regime) or entry.get("overall", {})
+    record = entry.get("by_regime", {}).get(regime)
+    if not record:
+        overall = entry.get("overall", {})
+        return {"status": "UNPROVEN", "reason": f"No trades measured in {regime}", "basis": "overall",
+                **{key: overall.get(key) for key in ("trades", "hit_rate", "expectancy_r", "expectancy_lower_bound")}}
     trades, expectancy = record.get("trades", 0), record.get("expectancy_r")
     # A positive mean alone is not statistical proof.
     status = record.get("status", "UNPROVEN")
@@ -176,7 +181,7 @@ def _track_record(scorecard: dict | None, setup: str, regime: str) -> dict:
         status = "UNPROVEN"
     return {"status": status, "trades": trades, "hit_rate": record.get("hit_rate"),
             "expectancy_r": expectancy, "expectancy_lower_bound": record.get("expectancy_lower_bound"),
-            "basis": regime if regime in entry.get("by_regime", {}) else "overall"}
+            "basis": regime}
 
 
 def _clip(value: float) -> float:
@@ -355,6 +360,7 @@ def apply_meta(universe: Universe, day: str, result: dict, *, scorecard=None, cl
     chosen = max(proven, key=lambda name: proofs[name]["brier_skill"]) if proven else None
     model = LogisticModel.from_dict(scorecard["model"]["coefficients"]) \
         if proofs["MODEL"]["status"] != "NO_SCORECARD" else None
+    measured = ((scorecard or {}).get("jev") or {}).get("models_returned") or []
     budget = JudgeBudget(None)
     candidates = result["candidates"] if limit is None else result["candidates"][:limit]
     kept, filtered = [], []
@@ -365,6 +371,9 @@ def apply_meta(universe: Universe, day: str, result: dict, *, scorecard=None, cl
         if client is not None:
             judgment = judge_state(state, client, cache, budget)
             judgment["proof"] = proofs["JEV"]["status"]
+            if judgment["proof"] == "PROVEN" and judgment.get("model") not in measured:
+                # An alias such as "latest" can point at a model nobody measured.
+                judgment["proof"] = "UNPROVEN"
             candidate["jev"] = opinions["JEV"] = judgment
         if model is not None:
             candidate["model"] = opinions["MODEL"] = {
@@ -375,7 +384,7 @@ def apply_meta(universe: Universe, day: str, result: dict, *, scorecard=None, cl
             opinion["effect"] = "NONE"
         decider = opinions.get(chosen) if chosen else None
         base_rate = proofs[chosen].get("base_rates", {}).get(candidate["setup"]) if chosen else None
-        if decider is None or decider["status"] != "JUDGED" or base_rate is None:
+        if decider is None or decider["status"] != "JUDGED" or decider["proof"] != "PROVEN" or base_rate is None:
             kept.append(candidate)
             continue
         p = decider["follow_through"]

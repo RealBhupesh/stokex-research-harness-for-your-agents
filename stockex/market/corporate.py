@@ -15,35 +15,38 @@ ex-dates on or before the query's as-of date are applied.
 
 from bisect import bisect_left, bisect_right
 from datetime import date, timedelta
+import math
 import re
 
 
 INFERENCE_THRESHOLD = 0.02
 EXPLICIT_WINDOW_DAYS = 5
+EXPLICIT_TOLERANCE = 0.05
 
 
-def parse_purpose(purpose: str) -> tuple[str, float] | None:
-    """Return ``(kind, factor)`` for split/bonus/consolidation text, else ``None``.
+def parse_purpose(purpose: str) -> list[tuple[str, float]]:
+    """Return a ``(kind, factor)`` for each split, bonus or consolidation in the text.
 
     The factor multiplies pre-ex-date prices: a split from Rs 10 to Rs 2 is
     0.2, a 1:1 bonus is 0.5, a consolidation from Rs 1 to Rs 10 is 10.
     """
     text = " ".join((purpose or "").lower().split())
+    found = []
     face = re.search(r"from\s*(?:rs|re|inr)?\.?\s*/?-?\s*([\d.]+).*?to\s*(?:rs|re|inr)?\.?\s*/?-?\s*([\d.]+)", text)
     if ("split" in text or "sub-division" in text or "subdivision" in text) and face:
         old, new = float(face[1]), float(face[2])
         if old > 0 and new > 0 and new < old:
-            return "SPLIT", new / old
-    if "consolidat" in text and face:
+            found.append(("SPLIT", new / old))
+    elif "consolidat" in text and face:
         old, new = float(face[1]), float(face[2])
         if old > 0 and new > old:
-            return "CONSOLIDATION", new / old
+            found.append(("CONSOLIDATION", new / old))
     bonus = re.search(r"bonus\s*(?:issue)?\s*(\d+)\s*:\s*(\d+)", text)
     if bonus:
         new_shares, held = int(bonus[1]), int(bonus[2])
         if new_shares > 0 and held > 0:
-            return "BONUS", held / (new_shares + held)
-    return None
+            found.append(("BONUS", held / (new_shares + held)))
+    return found
 
 
 def _days_between(a: str, b: str) -> int:
@@ -66,7 +69,10 @@ def adjustment_events(series, explicit: list[dict], sessions: list[str] | None =
 
     ``sessions`` is the market's sorted trading calendar (distinct imported
     trade dates), so exchange holidays are not mistaken for missed sessions.
+    Where the exchange's own ``PREV_CLOSE`` on an ex-date shows a different
+    adjustment from the file, the exchange's figure replaces it.
     """
+    explicit = list(explicit)
     events = [dict(event, source="CORPORATE_ACTIONS") for event in explicit]
     for i in range(1, len(series)):
         # PREV_CLOSE refers to the preceding exchange session, not necessarily
@@ -80,7 +86,10 @@ def adjustment_events(series, explicit: list[dict], sessions: list[str] | None =
         if abs(ratio - 1) <= INFERENCE_THRESHOLD:
             continue
         day = series.dates[i]
-        if any(_days_between(day, event["ex_date"]) <= EXPLICIT_WINDOW_DAYS for event in explicit):
+        stated = [event["factor"] for event in explicit if event["ex_date"] == day]
+        if stated and abs(ratio / math.prod(stated) - 1) > EXPLICIT_TOLERANCE:
+            events = [event for event in events if event["ex_date"] != day]
+        elif any(_days_between(day, event["ex_date"]) <= EXPLICIT_WINDOW_DAYS for event in explicit):
             continue
         events.append({"ex_date": day, "kind": "INFERRED", "factor": ratio, "source": "PREV_CLOSE"})
     return sorted(events, key=lambda event: event["ex_date"])

@@ -8,8 +8,8 @@ from ..signals.setups import SETUP_VERSIONS
 from .statistics import MIN_TRADES, assess
 
 
-# Version 3: distinct-session folds, block bootstrap, and completed outcomes only.
-SCORECARD_SCHEMA_VERSION = 3
+# Version 4: trades in stocks that stopped trading count, and orders expire after one market session.
+SCORECARD_SCHEMA_VERSION = 4
 
 
 def data_fingerprint(connection, start: str, end: str) -> str:

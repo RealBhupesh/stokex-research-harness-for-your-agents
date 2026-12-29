@@ -8,6 +8,7 @@ import csv
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import hashlib
+from http.client import HTTPException
 import json
 import math
 import os
@@ -136,7 +137,7 @@ def _number(value, *, integer=False):
 def parse_candles(raw, start, end):
     try:
         payload = strict_json(raw)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         raise ProviderError("PROVIDER_RESPONSE_INVALID", "Provider returned invalid JSON") from None
     data = payload.get("data") if isinstance(payload, dict) else None
     candles = data.get("candles") if isinstance(data, dict) else None
@@ -154,7 +155,7 @@ def parse_candles(raw, start, end):
             day = local.date().isoformat()
             if local.time().isoformat() != "00:00:00" or not start <= day <= end:
                 raise ValueError("not a daily candle within requested range")
-        except ValueError:
+        except (ValueError, OverflowError):
             raise ProviderError("PROVIDER_CANDLE_INVALID", "Invalid candle timestamp or requested date range") from None
         o, h, l, c = (_number(value) for value in row[1:5])
         volume, oi = _number(row[5], integer=True), _number(row[6], integer=True)
@@ -189,7 +190,7 @@ class UpstoxClient:
         for attempt in range(3):
             try:
                 status, raw, response_headers = self._transport(url, headers, self.timeout)
-            except OSError:
+            except (OSError, HTTPException):
                 if attempt == 2:
                     raise ProviderError("PROVIDER_NETWORK_ERROR", "Provider request failed after three attempts") from None
                 self._sleeper(0.5 * 2 ** attempt)

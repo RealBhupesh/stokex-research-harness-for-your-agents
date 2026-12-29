@@ -5,6 +5,10 @@ for the next session: it fills at the open if the open gaps through the
 trigger, at the trigger if the day's high reaches it, and otherwise expires.
 Exits are checked conservatively on daily bars: a gap below the stop exits at
 the open, and when a bar touches both the stop and a target, the stop wins.
+
+A stock that stops trading while the market goes on closes as
+``STOPPED_TRADING`` and counts in every statistic. Only trades still open when
+the market data itself ends are left out.
 """
 
 from bisect import bisect_right
@@ -14,7 +18,7 @@ import math
 from ..jev.calibration import evaluate_jev
 from ..jev.candidates import CANDIDATE_QUESTION_BANK_VERSION, JudgeBudget, candidate_state, judge_state
 from ..market.corporate import adjustment_factor
-from ..market.queries import index_closes, load_histories, restrictions_on, trading_dates
+from ..market.queries import cutoff, index_closes, load_histories, restrictions_on, trading_dates
 from ..signals.indicators import Features
 from ..signals.regime import BENCHMARK_INDEX
 from ..signals.risk_plan import DEFAULT_RISK_PARAMS
@@ -24,9 +28,24 @@ from ..signals.setups import SETUPS
 from .replay import build_replay
 
 
-def simulate_trade(series, signal_index: int, plan: dict, *, cost_bps: float) -> dict | None:
-    """Simulate one planned trade from the session after ``signal_index``."""
+# Missing this many market sessions in a row means the stock stopped trading.
+STOPPED_AFTER_SESSIONS = 5
+
+
+def simulate_trade(series, signal_index: int, plan: dict, *, cost_bps: float,
+                   sessions: list[str] | None = None) -> dict | None:
+    """Simulate one planned trade from the session after ``signal_index``.
+
+    ``sessions`` is the market's sorted trading calendar up to the same cutoff
+    as ``series``. Without it, the stock's own bars are taken as the calendar.
+    """
     fill_index = signal_index + 1
+    if sessions is not None:
+        following = bisect_right(sessions, series.dates[signal_index])
+        if following >= len(sessions):
+            return None
+        if fill_index >= len(series) or series.dates[fill_index] != sessions[following]:
+            return {"filled": False, "signal_date": series.dates[signal_index], "reason": "NO_BAR_NEXT_SESSION"}
     if fill_index >= len(series):
         return None
     entry, stop, t1, t2 = plan["entry"], plan["stop"], plan["t1"], plan["t2"]
@@ -48,21 +67,23 @@ def simulate_trade(series, signal_index: int, plan: dict, *, cost_bps: float) ->
 
     remaining, realised, legs = 1.0, 0.0, []
     current_stop, t1_hit = stop, False
-    exit_reason, exit_index = None, None
+    exit_reason, exit_index, exit_date = None, None, None
 
-    def close_leg(fraction, price, reason, index):
+    def close_leg(fraction, price, reason, index, day=None):
         nonlocal remaining, realised
         realised += fraction * (price - fill)
         remaining -= fraction
-        legs.append({"date": series.dates[index], "fraction": fraction, "price": round(price, 4), "reason": reason})
+        legs.append({"date": day or series.dates[index], "fraction": fraction, "price": round(price, 4), "reason": reason})
 
     for k in range(fill_index, len(series)):
         o, h, l, c = series.open[k], series.high[k], series.low[k], series.close[k]
         held = k - fill_index + 1
-        if k > fill_index and h == l and l <= current_stop:
+        if k > fill_index and h == l and (l <= current_stop or l < series.close[k - 1]):
             continue  # locked at the lower circuit: no sellers fill today; exit at the next open
         if k > fill_index and o <= current_stop:
             close_leg(remaining, o, "GAP_STOP", k)
+        elif held > plan["time_stop_sessions"]:
+            close_leg(remaining, o, "TIME_STOP", k)  # the time stop fell on a locked day
         elif l <= current_stop:
             close_leg(remaining, current_stop, "STOP" if not t1_hit else "TRAIL_STOP", k)
         else:
@@ -80,6 +101,14 @@ def simulate_trade(series, signal_index: int, plan: dict, *, cost_bps: float) ->
         if remaining <= 1e-9:
             exit_reason, exit_index = legs[-1]["reason"], k
             break
+    if exit_reason is None and sessions is not None:
+        last = bisect_right(sessions, series.dates[-1])
+        if len(sessions) - last >= STOPPED_AFTER_SESSIONS:
+            # Nobody could sell after the last bar, so do not assume a price above the stop.
+            # The exit is dated when the gap became known, so nothing learns of it early.
+            exit_reason, exit_index = "STOPPED_TRADING", len(series) - 1
+            exit_date = sessions[last + STOPPED_AFTER_SESSIONS - 1]
+            close_leg(remaining, min(series.close[-1], stop), exit_reason, exit_index, exit_date)
     if exit_reason is None:
         close_leg(remaining, series.close[-1], "END_OF_DATA", len(series) - 1)
         exit_reason, exit_index = "END_OF_DATA", len(series) - 1
@@ -92,7 +121,7 @@ def simulate_trade(series, signal_index: int, plan: dict, *, cost_bps: float) ->
         "filled": True,
         "signal_date": series.dates[signal_index],
         "entry_date": series.dates[fill_index],
-        "exit_date": series.dates[exit_index],
+        "exit_date": exit_date or series.dates[exit_index],
         "fill": round(fill, 4),
         "initial_stop": stop,
         "round_trip_cost_per_share": cost,
@@ -167,6 +196,7 @@ def run_backtest(connection, start: str, end: str, *, setups=None, setup_params=
     histories = {symbol: Features(symbol, series, {}) for symbol, series in
                load_histories(connection, data_through, start=_shift(start, -420)).items()}
     signal_trades, daily_candidates = [], {}
+    sessions = trading_dates(connection, _shift(start, -420), data_through, known_at=cutoff(data_through))
     for n, day in enumerate(days):
         model.maybe_refit(day, [t for t in signal_trades if t["exit_reason"] != "END_OF_DATA"])
         restrictions = restrictions_on(connection, day, through=_shift(day, 4))
@@ -182,7 +212,7 @@ def run_backtest(connection, start: str, end: str, *, setups=None, setup_params=
             for key in ("entry", "stop", "t1", "t2", "round_trip_cost_per_share"):
                 if plan.get(key) is not None:
                     plan[key] *= factor
-            trade = simulate_trade(f.series, f.index_of(day), plan, cost_bps=cost_bps)
+            trade = simulate_trade(f.series, f.index_of(day), plan, cost_bps=cost_bps, sessions=sessions)
             if trade and trade["filled"]:
                 trade["price_scale"] = 1 / factor
                 for key in ("fill", "initial_stop", "round_trip_cost_per_share"):
@@ -259,6 +289,7 @@ def run_backtest(connection, start: str, end: str, *, setups=None, setup_params=
         "setup_params": setup_params or {},
         "overall": _stats(signal_trades),
         "censored_trades": sum(t["exit_reason"] == "END_OF_DATA" for t in signal_trades),
+        "stopped_trading_trades": sum(t["exit_reason"] == "STOPPED_TRADING" for t in signal_trades),
         "setups": setups_report,
         "t1_base_rates": t1_base_rates,
         "jev": jev,
@@ -267,6 +298,8 @@ def run_backtest(connection, start: str, end: str, *, setups=None, setup_params=
         "trades": signal_trades,
         "notes": [
             "Daily bars cannot show intraday order: a bar touching stop and target counts as a stop.",
+            "A stock that stops trading closes at its last close or the stop, whichever is lower. A renamed "
+            "symbol looks the same, so check these trades.",
             "Costs are the round-trip estimate plus depository charges and square-root impact; "
             "income tax and impact in stressed markets are not modelled.",
             "Results are in-sample for any parameter tuned on this period.",

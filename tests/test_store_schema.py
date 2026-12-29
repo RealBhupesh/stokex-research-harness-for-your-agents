@@ -87,7 +87,7 @@ class StoreSchemaTests(unittest.TestCase):
             """
         )
         initialize_database(self.connection)
-        self.assertEqual(current_schema_version(self.connection), 2)
+        self.assertEqual(current_schema_version(self.connection), 3)
         self.assertEqual(
             self.connection.execute(
                 "SELECT applied_at FROM schema_migrations WHERE version = 1"

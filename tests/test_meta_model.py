@@ -110,6 +110,7 @@ class ModelScanTests(unittest.TestCase):
         rates = {name: 0.5 for name in SETUPS}
         card["model"].update(status="PROVEN", brier_skill=0.02, auc=0.6, base_rates=rates)
         card["jev"] = {"status": "PROVEN", "proof_version": 2, "question_bank_version": "2", "model_requested": "jev-test",
+                       "models_returned": ["jev-1"],
                        "brier_skill": 0.08, "auc": 0.65, "base_rates": rates}
         report = scan(self.db, self.day, scorecard=card, jev_client=Jev())
         self.assertEqual(report["meta"]["chosen"], "JEV")

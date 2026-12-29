@@ -97,7 +97,7 @@ class WorkspaceTests(unittest.TestCase):
         for setup in card["setups"].values():
             setup["status"] = "PROVEN"
             setup["overall"].update(status="PROVEN", trades=80, hit_rate=0.5, expectancy_r=0.5, expectancy_lower_bound=0.4)
-            setup["by_regime"] = {}
+            setup["by_regime"] = dict.fromkeys(("RISK_ON", "NEUTRAL", "RISK_OFF"), setup["overall"])
         (folder / "scorecard.json").write_text(json.dumps(card))
         result = run_daily(folder, today=self.today)
         self.assertTrue(result["enter"])

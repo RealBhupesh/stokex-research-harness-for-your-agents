@@ -212,6 +212,7 @@
     "tests/fixtures/research-synthesis.json",
     "tests/market_fixtures.py",
     "tests/test_backtest.py",
+    "tests/test_backtest_integrity.py",
     "tests/test_calibration.py",
     "tests/test_committee.py",
     "tests/test_corporate_actions.py",

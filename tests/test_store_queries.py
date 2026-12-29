@@ -354,7 +354,7 @@ class StoreFixture(unittest.TestCase):
         self.store.connection.execute("PRAGMA foreign_keys = OFF")
         self.store.connection.execute("PRAGMA ignore_check_constraints = ON")
         triggers = self.store.connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'observations'"
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name IN ('observations', 'sources')"
         ).fetchall()
         for trigger in triggers:
             self.store.connection.execute(f'DROP TRIGGER "{trigger["name"]}"')
@@ -373,10 +373,9 @@ class UniverseQueryTests(StoreFixture):
         self.ingest_membership("m1", "TEST", "2025-01-01T00:00:00Z", None)
         for availability in ("2026-06-01T00:00:00Z", None):
             with self.subTest(availability=availability):
-                self.store.connection.execute(
-                    "UPDATE sources SET available_at = ? WHERE source_id = ?",
-                    (availability, "src_exchange_1"),
-                )
+                self.corrupt_without_database_checks((
+                    ("UPDATE sources SET available_at = ? WHERE source_id = ?", (availability, "src_exchange_1")),
+                ))
                 self.store.connection.execute("UPDATE security_symbols SET source_id = NULL")
                 self.store.connection.commit()
                 self.assertEqual(self.store.universe_as_of("TEST", "2026-03-01T00:00:00Z"), [])
@@ -388,10 +387,9 @@ class UniverseQueryTests(StoreFixture):
         self.store.connection.execute("UPDATE universe_memberships SET source_id = NULL")
         for availability in ("2026-06-01T00:00:00Z", None):
             with self.subTest(availability=availability):
-                self.store.connection.execute(
-                    "UPDATE sources SET available_at = ? WHERE source_id = ?",
-                    (availability, "src_exchange_1"),
-                )
+                self.corrupt_without_database_checks((
+                    ("UPDATE sources SET available_at = ? WHERE source_id = ?", (availability, "src_exchange_1")),
+                ))
                 self.store.connection.commit()
                 with self.subTest(query="universe"):
                     self.assertEqual(self.store.universe_as_of("TEST", "2026-03-01T00:00:00Z"), [])
@@ -769,9 +767,35 @@ class EvidencePacketTests(StoreFixture):
         report = self.store.integrity_report()
         self.assertIn("REVISION_CHAIN_INVALID", [error["code"] for error in report["errors"]])
 
+    def test_a_later_revision_does_not_change_an_earlier_packet(self):
+        self.ingest_observation("obs_v0", "financial.revenue", 100.0, "2026-01-01T00:00:00Z")
+        cutoff = "2026-03-01T00:00:00Z"
+        read = lambda: (self.store.observation_as_of("INE000A01001", "financial.revenue", cutoff),
+                        self.store.evidence_packet("INE000A01001", cutoff)["observations"])
+        before = read()
+        self.ingest_observation("obs_v1", "financial.revenue", 90.0, "2026-06-01T00:00:00Z",
+                                revision_of="obs_v0", revision_number=1)
+        self.assertEqual(read(), before)
+        self.assertIsNone(before[0]["valid_to"])
+
+    def test_raw_sql_cannot_replace_evidence_and_edits_are_reported(self):
+        self.ingest_observation("obs_v0", "financial.revenue", 10.0, "2026-01-01T00:00:00Z")
+        self.assertTrue(self.store.integrity_report()["valid"])
+        for statement in (
+            "INSERT OR REPLACE INTO observations SELECT * FROM observations",
+            "INSERT OR REPLACE INTO sources SELECT * FROM sources",
+            "UPDATE sources SET available_at = '2019-01-01T00:00:00Z'",
+            "DELETE FROM sources",
+        ):
+            with self.subTest(statement=statement), self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
+                self.store.connection.execute(statement)
+        self.store.connection.rollback()
+        self.corrupt_without_database_checks((("UPDATE observations SET value_number = 99", ()),))
+        self.assertIn({"code": "RECORD_ALTERED", "table": "observations", "record_id": "obs_v0",
+                       "columns": ["value_number"]}, self.store.integrity_report()["errors"])
+
     def test_integrity_detects_unsupported_schema_version(self):
-        self.store.connection.execute("DELETE FROM schema_migrations WHERE version = 1")
-        self.store.connection.execute("UPDATE schema_migrations SET version = 1 WHERE version = 2")
+        self.store.connection.execute("UPDATE schema_migrations SET version = 1")
         self.store.connection.commit()
         report = self.store.integrity_report()
         self.assertFalse(report["valid"])

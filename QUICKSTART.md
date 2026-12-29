@@ -52,7 +52,7 @@ authenticity, completeness, suitability or predictive power.
 
 ## Short-term market data
 
-Import NSE end-of-day files, backtest the setups, then decide:
+The shortest route is `stockex daily`, which keeps everything in one folder ([daily routine](docs/daily.md)). To run each step yourself, import NSE end-of-day files, backtest the setups, then decide:
 
 ```bash
 python -m stockex.cli market-import market.sqlite3 downloads/*.csv

@@ -47,8 +47,8 @@ class _VisibleDeals:
 class _SymbolReplay:
     """One symbol's raw bars and the sessions at which its adjustment set changes."""
 
-    def __init__(self, series, actions: list[dict], sessions: list[str], days: list[str]):
-        self.raw, self.sessions = series, sessions
+    def __init__(self, series, actions: list[dict], sessions: list[str], days: list[str], futures: dict | None):
+        self.raw, self.sessions, self.futures = series, sessions, futures
         self.actions = []
         for action in actions:
             first = next((day for day in days if day >= action["ex_date"]
@@ -57,7 +57,7 @@ class _SymbolReplay:
                 self.actions.append((first, action))
         inferred = [event["ex_date"] for event in adjustment_events(series, [], sessions)]
         self.boundaries = sorted({first for first, _ in self.actions} | set(inferred))
-        self.epoch, self.features = None, None
+        self.epoch, self.features, self.fo = None, None, None
 
     def on(self, day: str, benchmark):
         if day < self.raw.dates[0]:
@@ -73,6 +73,7 @@ class _SymbolReplay:
             for window in SECTOR_WINDOWS:
                 features.columns[f"sector_ret{window}"] = [None] * length
                 features.columns[f"rs_sector{window}"] = [None] * length
+            self.fo = fo_features(series.dates, self.futures, [event["ex_date"] for event in series.adjustments])
             self.epoch, self.features = epoch, features
         return self.features
 
@@ -95,10 +96,9 @@ class Replay:
         ):
             actions.setdefault(row["symbol"], []).append(dict(row))
         histories = load_histories(connection, last, start=self.load_from, adjust=False)
-        self.symbols = {symbol: _SymbolReplay(series, actions.get(symbol, []), sessions, days)
-                        for symbol, series in histories.items()}
         futures = futures_history(connection, last, start=self.load_from)
-        self.fo = {symbol: fo_features(series.dates, futures.get(symbol)) for symbol, series in histories.items()}
+        self.symbols = {symbol: _SymbolReplay(series, actions.get(symbol, []), sessions, days,
+                                               futures.get(symbol)) for symbol, series in histories.items()}
         self.deals: dict = {}
         for deal in deals_between(connection, self.load_from, last):
             self.deals.setdefault(deal["symbol"], []).append(deal)
@@ -108,11 +108,11 @@ class Replay:
 
     def universe(self, day: str) -> Universe:
         """The market as ``prepare_universe(connection, day)`` sees it, valid for evaluating ``day``."""
-        features = {}
+        features, fo = {}, {}
         for symbol, replay in self.symbols.items():
             f = replay.on(day, self.benchmark or None)
             if f is not None:
-                features[symbol] = f
+                features[symbol], fo[symbol] = f, replay.fo
         sectors = self.sectors_by_day.get(day, {})
         self._sector_strength(features, sectors, day)
         # Announcements after ``day`` map to later sessions, which evaluating ``day``
@@ -124,7 +124,7 @@ class Replay:
             self._catalysts = _announcement_catalysts(
                 self.connection, raw, self.load_from, self._last, annotations_until=cutoff(day))
             self._catalyst_key = key
-        return Universe(features=features, fo=self.fo, deals=_VisibleDeals(self.deals, day), events=self.events,
+        return Universe(features=features, fo=fo, deals=_VisibleDeals(self.deals, day), events=self.events,
                         trend=self.trend, vix=self.vix, sectors=sectors, catalysts=self._catalysts,
                         sectors_by_day=self.sectors_by_day)
 

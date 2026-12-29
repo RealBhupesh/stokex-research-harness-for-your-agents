@@ -26,9 +26,10 @@ def proven_scorecard(day, dates, **changes):
     record = {"trades": 80, "hit_rate": 0.5, "expectancy_r": 0.4, "expectancy_lower_bound": 0.1, "status": "PROVEN"}
     end = dates[dates.index(day) - 30]
     return {
-        "schema_version": 3, "period": {"from": dates[0], "to": end, "data_through": dates[dates.index(day) - 5]},
+        "schema_version": 4, "period": {"from": dates[0], "to": end, "data_through": dates[dates.index(day) - 5]},
         "risk_params": {k: v for k, v in DEFAULT_RISK_PARAMS.items() if not isinstance(v, tuple)}, "setup_params": {},
-        "setups": {name: {"version": version, "status": "PROVEN", "overall": dict(record), "by_regime": {}}
+        "setups": {name: {"version": version, "status": "PROVEN", "overall": dict(record),
+                          "by_regime": {regime: dict(record) for regime in ("RISK_ON", "NEUTRAL", "RISK_OFF")}}
                    for name, version in SETUP_VERSIONS.items()},
         **changes,
     }
@@ -87,7 +88,8 @@ class DecisionTests(unittest.TestCase):
         old["period"] = {"from": "2019-01-01", "to": "2020-01-01", "data_through": "2020-02-01"}
         unproven = copy.deepcopy(self.scorecard)
         for entry in unproven["setups"].values():
-            entry["overall"]["status"] = "UNPROVEN"
+            for record in (entry["overall"], *entry["by_regime"].values()):
+                record["status"] = "UNPROVEN"
         costs = copy.deepcopy(self.scorecard)
         costs["risk_params"]["round_trip_cost_bps"] = 0
         no_capital = copy.deepcopy(self.scorecard)

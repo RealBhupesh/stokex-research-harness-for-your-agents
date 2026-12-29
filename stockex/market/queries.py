@@ -149,10 +149,12 @@ def index_names(connection) -> list[str]:
     return [row[0] for row in connection.execute("SELECT DISTINCT index_name FROM index_bars ORDER BY 1")]
 
 
-def trading_dates(connection, start: str, end: str) -> list[str]:
+def trading_dates(connection, start: str, end: str, *, known_at: str | None = None) -> list[str]:
+    """Imported sessions in the range; ``known_at`` keeps only those published by then."""
+    clause, params = (" AND available_at <= ?", (known_at,)) if known_at else ("", ())
     rows = connection.execute(
-        "SELECT DISTINCT trade_date FROM bars WHERE trade_date BETWEEN ? AND ? ORDER BY trade_date",
-        (start, end),
+        f"SELECT DISTINCT trade_date FROM bars WHERE trade_date BETWEEN ? AND ?{clause} ORDER BY trade_date",
+        (start, end, *params),
     ).fetchall()
     return [row[0] for row in rows]
 
@@ -295,7 +297,8 @@ def announcements_between(connection, start: str, end: str, *, known_at: str | N
 
     research_cutoff = annotations_until or cutoff(end, known_at)
     rows = connection.execute(
-        "SELECT * FROM announcements WHERE broadcast_at >= ? AND broadcast_at <= ? ORDER BY broadcast_at",
+        "SELECT * FROM announcements WHERE broadcast_at >= ? AND broadcast_at <= ? "
+        "ORDER BY broadcast_at, symbol, subject, details",
         (f"{start}T00:00:00Z", cutoff(end)),
     ).fetchall()
     annotations = connection.execute(
