@@ -90,5 +90,6 @@ def load_scorecard(path) -> dict:
     with open(path, encoding="utf-8") as handle:
         scorecard = json.load(handle)
     if not isinstance(scorecard, dict) or scorecard.get("schema_version") != SCORECARD_SCHEMA_VERSION:
-        raise ValueError(f"{path} is not a STOCKEX scorecard (schema_version {SCORECARD_SCHEMA_VERSION})")
+        raise ValueError(f"{path} is not a current STOCKEX scorecard "
+                         f"(schema_version {SCORECARD_SCHEMA_VERSION}); run `stockex backtest` again")
     return scorecard
